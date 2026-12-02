@@ -6,8 +6,6 @@ import java.util.List;
 import com.shangcheng.mall.messaging.api.ExpiredOrderSummary;
 import com.shangcheng.mall.messaging.api.OrderCloseActionResult;
 import com.shangcheng.mall.messaging.api.OrderExpiryGateway;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -19,16 +17,13 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableConfigurationProperties(MessagingProperties.class)
 public class MessagingConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(MessagingConfiguration.class);
-
     @Bean
     @ConditionalOnMissingBean(OrderExpiryGateway.class)
     public OrderExpiryGateway fallbackOrderExpiryGateway() {
         return new OrderExpiryGateway() {
             @Override
             public OrderCloseActionResult closeExpiredOrder(String orderNo, Instant now) {
-                log.warn("No OrderExpiryGateway implementation wired; ignoring closeExpiredOrder for orderNo={}", orderNo);
-                return OrderCloseActionResult.NOT_FOUND;
+                throw new IllegalStateException("No OrderExpiryGateway implementation wired for order " + orderNo);
             }
 
             @Override

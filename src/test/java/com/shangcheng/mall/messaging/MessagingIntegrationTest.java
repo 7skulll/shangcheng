@@ -19,6 +19,7 @@ import com.shangcheng.mall.messaging.api.OrderCloseActionResult;
 import com.shangcheng.mall.messaging.api.OrderExpiryGateway;
 import com.shangcheng.mall.messaging.api.OutboxCommand;
 import com.shangcheng.mall.messaging.api.OutboxService;
+import com.shangcheng.mall.messaging.config.MessagingConfiguration;
 import com.shangcheng.mall.messaging.config.MessagingProperties;
 import com.shangcheng.mall.messaging.domain.OutboxEventEntity;
 import com.shangcheng.mall.messaging.domain.OutboxStatus;
@@ -140,6 +141,13 @@ class MessagingIntegrationTest {
     @BeforeEach
     void setUp() {
         gateway.reset();
+    }
+
+    @Test
+    void missingTradeGatewayRejectsCloseSoConsumerDoesNotAcknowledge() {
+        OrderExpiryGateway fallback = new MessagingConfiguration().fallbackOrderExpiryGateway();
+        assertThatThrownBy(() -> fallback.closeExpiredOrder("ORD-NO-GATEWAY", Instant.now()))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -308,7 +316,8 @@ class MessagingIntegrationTest {
                 outboxService.saveInCurrentTransaction(
                         OutboxCommand.orderExpiryRequested(eventId, orderNo, now, now.plusSeconds(2))));
 
-        runDocker("stop", "shangcheng-rocketmq-broker-1");
+        String broker = System.getenv().getOrDefault("MALL_TEST_BROKER_CONTAINER", "shangcheng-rocketmq-broker-1");
+        runDocker("stop", broker);
         try {
             // Allow proxy route cache to observe broker unavailability and attempt relay
             OutboxEventEntity pending = outboxEventMapper.findByEventId(eventId);
@@ -320,7 +329,7 @@ class MessagingIntegrationTest {
             assertThat(failed.getRetryCount()).isEqualTo(1);
             assertThat(failed.getEventId()).isEqualTo(eventId);
         } finally {
-            runDocker("start", "shangcheng-rocketmq-broker-1");
+            runDocker("start", broker);
         }
 
         // Wait for broker to register back with namesrv/proxy, then retry with the same eventId

@@ -157,8 +157,7 @@ class CatalogAndCartIntegrationTest {
                             .content("""
                                     {"skuId": %d, "quantity": 1}
                                     """.formatted(skuAId)))
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.version").value(1));
+                    .andExpect(status().isCreated());
 
             mockMvc.perform(post("/api/v1/cart/items")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer1.token())
@@ -166,8 +165,7 @@ class CatalogAndCartIntegrationTest {
                             .content("""
                                     {"skuId": %d, "quantity": 2}
                                     """.formatted(skuBId)))
-                    .andExpect(status().isCreated())
-                    .andExpect(jsonPath("$.version").value(1));
+                    .andExpect(status().isCreated());
 
             // Buyer 2 adds SKU A to their own cart -> isolated from Buyer 1
             mockMvc.perform(post("/api/v1/cart/items")
@@ -191,7 +189,13 @@ class CatalogAndCartIntegrationTest {
                     .andExpect(jsonPath("$.items.length()").value(1))
                     .andExpect(jsonPath("$.items[0].quantity").value(5));
 
-            // Buyer 1 updates SKU A quantity -> bumps SKU A version to 2
+            List<CartItemSnapshot> initialItems = cartCheckoutService.listSelectedItems(buyer1.userId());
+            long skuAVersion = initialItems.stream().filter(item -> item.skuId() == skuAId)
+                    .findFirst().orElseThrow().version();
+            long skuBVersion = initialItems.stream().filter(item -> item.skuId() == skuBId)
+                    .findFirst().orElseThrow().version();
+
+            // Updating SKU A advances its version.
             mockMvc.perform(put("/api/v1/cart/items/{skuId}", skuAId)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer1.token())
                             .contentType(MediaType.APPLICATION_JSON)
@@ -199,21 +203,20 @@ class CatalogAndCartIntegrationTest {
                                     {"quantity": 3, "selected": true}
                                     """))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.quantity").value(3))
-                    .andExpect(jsonPath("$.version").value(2));
+                    .andExpect(jsonPath("$.quantity").value(3));
 
-            // Checkout cleans up with stale version 1 for SKU A and matching version 1 for SKU B
+            // Checkout cleans up with a stale version for SKU A and the current version for SKU B
             int removed = cartCheckoutService.removeMatchingVersionItems(
                     buyer1.userId(),
-                    List.of(new CartItemVersion(skuAId, 1L), new CartItemVersion(skuBId, 1L)));
+                    List.of(new CartItemVersion(skuAId, skuAVersion), new CartItemVersion(skuBId, skuBVersion)));
             assertThat(removed).isEqualTo(1);
 
-            // SKU B was removed, SKU A (version 2) was preserved
+            // SKU B was removed, the updated SKU A was preserved
             List<CartItemSnapshot> remainingBuyer1 = cartCheckoutService.listSelectedItems(buyer1.userId());
             assertThat(remainingBuyer1).hasSize(1);
             assertThat(remainingBuyer1.get(0).skuId()).isEqualTo(skuAId);
             assertThat(remainingBuyer1.get(0).quantity()).isEqualTo(3);
-            assertThat(remainingBuyer1.get(0).version()).isEqualTo(2L);
+            assertThat(remainingBuyer1.get(0).version()).isGreaterThan(skuAVersion);
 
             // Buyer 2's cart is completely unaffected
             List<CartItemSnapshot> remainingBuyer2 = cartCheckoutService.listSelectedItems(buyer2.userId());
@@ -235,6 +238,24 @@ class CatalogAndCartIntegrationTest {
             mockMvc.perform(delete("/api/v1/cart")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer1.token()))
                     .andExpect(status().isNoContent());
+            assertThat(redisCartService.listAllItems(buyer1.userId())).isEmpty();
+            CartItemSnapshot first = redisCartService.addItem(buyer1.userId(), skuAId, 1);
+            redisCartService.removeItem(buyer1.userId(), skuAId);
+            CartItemSnapshot readded = redisCartService.addItem(buyer1.userId(), skuAId, 2);
+            assertThat(redisCartService.removeMatchingVersionItems(
+                    buyer1.userId(), List.of(new CartItemVersion(skuAId, first.version())))).isZero();
+
+            redisCartService.clearCart(buyer1.userId());
+            redisCartService.addItem(buyer1.userId(), skuAId, Integer.MAX_VALUE);
+            assertThat(redisCartService.removeMatchingVersionItems(
+                    buyer1.userId(), List.of(new CartItemVersion(skuAId, readded.version())))).isZero();
+            mockMvc.perform(post("/api/v1/cart/items")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer1.token())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"skuId\": %d, \"quantity\": 1}".formatted(skuAId)))
+                    .andExpect(status().isBadRequest());
+            assertThat(redisCartService.listSelectedItems(buyer1.userId()).getFirst().quantity())
+                    .isEqualTo(Integer.MAX_VALUE);
         } finally {
             redisCartService.clearCart(buyer1.userId());
             redisCartService.clearCart(buyer2.userId());

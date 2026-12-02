@@ -24,29 +24,41 @@ import org.springframework.stereotype.Service;
 @EnableConfigurationProperties(CartProperties.class)
 public class RedisCartService implements CartCheckoutService {
 
+    private static final String VERSION_FIELD = "_version";
+    private static final String NEXT_VERSION_LUA = """
+            local function nextVersion(cart)
+              if redis.call('HEXISTS', cart, '_version') == 0 then
+                -- Seed above legacy per-item versions when opening an existing cart.
+                local time = redis.call('TIME')
+                redis.call('HSET', cart, '_version', time[1] .. '000000')
+              end
+              redis.call('HINCRBY', cart, '_version', 1)
+              return redis.call('HGET', cart, '_version')
+            end
+            """;
+
     private static final DefaultRedisScript<String> ADD_ITEM_SCRIPT = new DefaultRedisScript<>(
-            """
+            NEXT_VERSION_LUA + """
             local raw = redis.call('HGET', KEYS[1], ARGV[1])
             local delta = tonumber(ARGV[2])
             local qty = delta
-            local ver = 1
-            local sel = 1
             if raw then
               local q, v, s = string.match(raw, '^(%d+):(%d+):([01])$')
               if q and v then
                 qty = tonumber(q) + delta
-                ver = tonumber(v) + 1
-                sel = 1
               end
             end
-            local encoded = qty .. ':' .. ver .. ':' .. sel
+            if qty > 2147483647 then
+              return 'QUANTITY_LIMIT'
+            end
+            local encoded = qty .. ':' .. nextVersion(KEYS[1]) .. ':1'
             redis.call('HSET', KEYS[1], ARGV[1], encoded)
             return encoded
             """,
             String.class);
 
     private static final DefaultRedisScript<String> UPDATE_ITEM_SCRIPT = new DefaultRedisScript<>(
-            """
+            NEXT_VERSION_LUA + """
             local raw = redis.call('HGET', KEYS[1], ARGV[1])
             if not raw then
               return nil
@@ -61,8 +73,7 @@ public class RedisCartService implements CartCheckoutService {
             if newSel == '' then
               newSel = s or '1'
             end
-            local newVer = (tonumber(v) or 0) + 1
-            local encoded = newQty .. ':' .. newVer .. ':' .. newSel
+            local encoded = newQty .. ':' .. nextVersion(KEYS[1]) .. ':' .. newSel
             redis.call('HSET', KEYS[1], ARGV[1], encoded)
             return encoded
             """,
@@ -83,6 +94,17 @@ public class RedisCartService implements CartCheckoutService {
               end
             end
             return removed
+            """,
+            Long.class);
+
+    private static final DefaultRedisScript<Long> CLEAR_CART_SCRIPT = new DefaultRedisScript<>(
+            """
+            for _, field in ipairs(redis.call('HKEYS', KEYS[1])) do
+              if field ~= '_version' then
+                redis.call('HDEL', KEYS[1], field)
+              end
+            end
+            return 1
             """,
             Long.class);
 
@@ -111,6 +133,9 @@ public class RedisCartService implements CartCheckoutService {
                 List.of(cartKey(userId)),
                 String.valueOf(skuId),
                 String.valueOf(quantityDelta));
+        if ("QUANTITY_LIMIT".equals(encoded)) {
+            throw CartException.badRequest("total quantity exceeds the maximum supported value");
+        }
         return decode(skuId, encoded);
     }
 
@@ -139,7 +164,7 @@ public class RedisCartService implements CartCheckoutService {
     }
 
     public void clearCart(long userId) {
-        redisTemplate.delete(cartKey(userId));
+        redisTemplate.execute(CLEAR_CART_SCRIPT, List.of(cartKey(userId)));
     }
 
     public CartDtos.CartView getCartView(long userId) {
@@ -172,6 +197,9 @@ public class RedisCartService implements CartCheckoutService {
         }
         List<CartItemSnapshot> items = new ArrayList<>(entries.size());
         for (Map.Entry<Object, Object> entry : entries.entrySet()) {
+            if (VERSION_FIELD.equals(entry.getKey())) {
+                continue;
+            }
             long skuId = Long.parseLong(entry.getKey().toString());
             items.add(decode(skuId, entry.getValue().toString()));
         }
