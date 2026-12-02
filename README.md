@@ -75,6 +75,15 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 | 管理员 | 支付后调用 `POST /api/v1/admin/orders/{orderNo}/ship`，提交 `carrier` 和 `trackingNo`。 |
 | 买家 | `GET /api/v1/orders/{orderNo}/shipment` 查询物流，`POST /api/v1/orders/{orderNo}/confirm-receipt` 确认收货。 |
 
+售后与评价入口如下。退款模拟需要管理员身份及已通过审核的待退款工单。退货退款须先登记物流并验收。
+
+| 身份 | 操作 |
+| --- | --- |
+| 买家 | `POST /api/v1/aftersales` 提交售后，`POST /api/v1/aftersales/{aftersaleNo}/return-shipment` 登记退货物流，`GET /api/v1/aftersales/{aftersaleNo}` 查看本人进度。 |
+| 管理员 | `POST /api/v1/admin/aftersales/{aftersaleNo}/approve` 审核，`POST /api/v1/admin/aftersales/{aftersaleNo}/return-acceptance` 验收已登记的退货。 |
+| 管理员 | 开发环境调用 `POST /api/v1/dev/aftersales/{aftersaleNo}/mock-refund`，同时记录退款结果和售后状态。 |
+| 买家 | `POST /api/v1/orders/{orderNo}/items/{orderItemId}/reviews` 发表评价，`GET /api/v1/products/{productId}/reviews` 查看商品评价。 |
+
 ## 集成测试
 
 集成测试会写入和清理交易数据。使用独立的开发中间件和测试数据库，先为测试账号创建并授权测试库，再加载 `.env`。
@@ -83,13 +92,15 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 set -a
 . ./.env
 set +a
-MALL_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/mall_sc007_test \
+MALL_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/mall_sc010_test \
 MALL_ROCKETMQ_PROBE=true ./mvnw -B clean verify
 ```
 
 测试环境可用 `MALL_REDIS_PORT` 和 `MALL_ROCKETMQ_ENDPOINT` 指定 Redis 与 RocketMQ 端点。真实 Broker 重启测试需要额外设置 `MALL_BROKER_OUTAGE_TEST=true`，并通过 `MALL_TEST_BROKER_CONTAINER` 指向隔离环境的 Broker 容器。
 
 升级测试需要额外设置 `MALL_UPGRADE_DB_URL`，并指向隔离的 `mall_sc005_upgrade_test`。该用例会清空此测试库，再验证 V3 到 V5 的迁移。
+
+SC-008 和 SC-010 的升级回归分别通过 `MALL_SC008_UPGRADE_DB_URL` 和 `MALL_SC010_UPGRADE_DB_URL` 显式启动。仅使用专用测试库 `mall_sc008_upgrade_test` 和 `mall_sc010_upgrade_test`。
 
 ## RocketMQ 收发探针
 
@@ -112,4 +123,4 @@ docker run --rm --network shangcheng_default \
 
 停止开发环境可运行 `docker compose --profile app down`。命名卷保留 MySQL、Redis 和 RocketMQ 数据。
 
-协作约定见 [AGENTS.md](AGENTS.md)。当前进度与任务分工见[商城开发总路线](docs/roadmap.md)。
+协作约定见 [AGENTS.md](AGENTS.md)。当前进度和实施顺序见[商城开发总路线](docs/roadmap.md)。

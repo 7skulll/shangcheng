@@ -70,7 +70,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -261,42 +260,21 @@ class AftersaleRefundCoreIntegrationTest {
             String as2 = "AS-REF-" + suffix;
             aftersaleTradeService.reserveAftersale(buyer.userId(), order.orderNo(), as2, AftersaleType.REFUND_ONLY);
 
-            // Buyer cannot invoke dev mock refund endpoint (403)
-            mockMvc.perform(post("/api/v1/dev/refunds/mock-execute")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {"orderNo": "%s", "aftersaleNo": "%s"}
-                                    """.formatted(order.orderNo(), as2)))
-                    .andExpect(status().isForbidden());
-
-            // Admin simulates refund failure first -> FAILED, same refundNo retained, stock not yet restocked
-            MvcResult failRes = mockMvc.perform(post("/api/v1/dev/refunds/mock-execute")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {"orderNo": "%s", "aftersaleNo": "%s", "simulateFailure": true, "failureReason": "gateway timeout"}
-                                    """.formatted(order.orderNo(), as2)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.recordStatus").value("FAILED"))
-                    .andExpect(jsonPath("$.orderRefundStatus").value("REFUND_PENDING"))
-                    .andReturn();
-            String refundNo = objectMapper.readTree(failRes.getResponse().getContentAsString()).get("refundNo").asText();
+            RefundExecutionResult failed = aftersaleTradeService.executeMockRefund(
+                    order.orderNo(), as2, true, "gateway timeout");
+            assertThat(failed.recordStatus()).isEqualTo(RefundRecordStatus.FAILED);
+            assertThat(failed.orderRefundStatus()).isEqualTo(RefundStatus.REFUND_PENDING);
+            String refundNo = failed.refundNo();
+            assertThat(refundRecordMapper.findByRefundNo(refundNo).getFailureReason()).isEqualTo("gateway timeout");
             assertThat(inventoryService.getInventory(skuId).orElseThrow().availableQty()).isEqualTo(8);
 
-            // Retry with admin -> SUCCEEDED with SAME refundNo, amount == payAmount (18000), stock restocked 8 -> 10
-            mockMvc.perform(post("/api/v1/dev/refunds/mock-execute")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("""
-                                    {"orderNo": "%s", "aftersaleNo": "%s", "simulateFailure": false}
-                                    """.formatted(order.orderNo(), as2)))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.refundNo").value(refundNo))
-                    .andExpect(jsonPath("$.amount").value(18000))
-                    .andExpect(jsonPath("$.recordStatus").value("SUCCEEDED"))
-                    .andExpect(jsonPath("$.orderRefundStatus").value("REFUNDED"))
-                    .andExpect(jsonPath("$.restocked").value(true));
+            RefundExecutionResult succeeded = aftersaleTradeService.executeMockRefund(order.orderNo(), as2);
+            assertThat(succeeded.refundNo()).isEqualTo(refundNo);
+            assertThat(succeeded.amount()).isEqualTo(18000L);
+            assertThat(succeeded.recordStatus()).isEqualTo(RefundRecordStatus.SUCCEEDED);
+            assertThat(succeeded.orderRefundStatus()).isEqualTo(RefundStatus.REFUNDED);
+            assertThat(succeeded.restocked()).isTrue();
+            assertThat(refundRecordMapper.findByRefundNo(refundNo).getFailureReason()).isNull();
 
             assertThat(inventoryService.getInventory(skuId).orElseThrow().availableQty()).isEqualTo(10);
             assertThat(inventoryService.hasAftersaleRestock(as2, InventoryActionType.REFUND_RESTOCK)).isTrue();

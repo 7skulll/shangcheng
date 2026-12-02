@@ -12,10 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 模拟退款确认入口，只在开发与测试环境启用。与 SC-008 的 {@code /api/v1/dev/refunds/mock-execute}
- * 不同，这里同时推进售后工单状态。
- */
+/** 模拟退款确认入口，在开发或测试环境中同时推进退款和售后工单。 */
 @Profile({"dev", "test"})
 @RestController
 @RequestMapping("/api/v1/dev/aftersales")

@@ -12,15 +12,18 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@EnabledIfEnvironmentVariable(named = "MALL_DB_PASSWORD", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "MALL_SC010_UPGRADE_DB_URL", matches = ".+")
 class V5ToV7FullUpgradeIntegrationTest {
 
     @Test
     void upgradesFromV5WithLegacyPaidOrderThroughV6AndV7Cleanly() throws Exception {
-        String url = System.getenv().getOrDefault(
-                "MALL_SC010_UPGRADE_DB_URL", "jdbc:mysql://127.0.0.1:3306/mall_sc010_upgrade_test");
+        String url = System.getenv("MALL_SC010_UPGRADE_DB_URL");
         String user = System.getenv().getOrDefault("MALL_DB_USERNAME", "mall");
         String password = System.getenv("MALL_DB_PASSWORD");
+
+        try (Connection conn = DriverManager.getConnection(url, user, password)) {
+            assertThat(conn.getCatalog()).isEqualTo("mall_sc010_upgrade_test");
+        }
 
         Flyway flywayV5 = Flyway.configure()
                 .dataSource(url, user, password)

@@ -1,6 +1,7 @@
 package com.shangcheng.mall.integration;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -66,6 +67,28 @@ class AftersaleReviewEndToEndIntegrationTest {
 
     @Autowired
     private TradeOrderItemMapper orderItemMapper;
+
+    @Test
+    void zeroPaidOrderCannotCreateAnUnrefundableAftersaleHold() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc010_free_admin_" + suffix, "ADMIN");
+        TokenInfo buyer = issueToken("sc010_free_buyer_" + suffix, "BUYER");
+        ProductSku ids = createPublishedProductSku(admin.token(), suffix, 0);
+        inventoryService.initializeInventory(ids.skuId(), 1);
+        long addressId = createBuyerAddress(buyer.token(), "Test Buyer", "13800138010");
+        String orderNo = checkoutAndPay(
+                buyer.token(), buyer.userId(), ids.skuId(), 1, null, addressId, "sc010-free-" + suffix);
+
+        mockMvc.perform(post("/api/v1/aftersales")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"orderNo":"%s","type":"REFUND_ONLY","reason":"zero amount"}
+                                """.formatted(orderNo)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AFTERSALE_NOT_ELIGIBLE"));
+        assertThat(orderMapper.findByOrderNo(orderNo).getActiveAftersaleNo()).isNull();
+    }
 
     @Test
     void endToEndCouponRefundOnlyRejectionRetryAndShipRace() throws Exception {
@@ -139,6 +162,20 @@ class AftersaleReviewEndToEndIntegrationTest {
                                     """.formatted(suffix)))
                     .andExpect(status().isConflict());
 
+            // The temporary trade-only endpoint must not bypass aftersale approval.
+            mockMvc.perform(post("/api/v1/dev/refunds/mock-execute")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"orderNo": "%s", "aftersaleNo": "%s"}
+                                    """.formatted(orderNo, as1)))
+                    .andExpect(status().isNotFound());
+            mockMvc.perform(post("/api/v1/dev/aftersales/{as}/mock-refund", as1)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("AFTERSALE_STATE_CONFLICT"));
+            assertThat(inventoryService.getInventory(ids.skuId()).orElseThrow().availableQty()).isEqualTo(18);
+
             // Admin rejects -> releases hold -> buyer can re-apply
             mockMvc.perform(post("/api/v1/admin/aftersales/{as}/reject", as1)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token())
@@ -175,13 +212,28 @@ class AftersaleReviewEndToEndIntegrationTest {
             assertThat(inventoryService.getInventory(ids.skuId()).orElseThrow().availableQty()).isEqualTo(18);
 
             mockMvc.perform(post("/api/v1/dev/aftersales/{as}/mock-refund", as2)
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"simulateFailure\": false}"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("REFUNDED"))
-                    .andExpect(jsonPath("$.refundNo").value(refundNo))
-                    .andExpect(jsonPath("$.refundAmount").value(18000));
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                    .andExpect(status().isForbidden());
+            CountDownLatch refundStart = new CountDownLatch(1);
+            try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+                List<Future<?>> retries = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    retries.add(pool.submit(() -> {
+                        refundStart.await();
+                        mockMvc.perform(post("/api/v1/dev/aftersales/{as}/mock-refund", as2)
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.status").value("REFUNDED"))
+                                .andExpect(jsonPath("$.refundNo").value(refundNo))
+                                .andExpect(jsonPath("$.refundAmount").value(18000));
+                        return null;
+                    }));
+                }
+                refundStart.countDown();
+                for (Future<?> retry : retries) {
+                    retry.get(15, TimeUnit.SECONDS);
+                }
+            }
 
             // Repeat refund idempotent; stock restored 18 -> 20 once; coupon stays USED; payment keeps 18000; shipping blocked
             mockMvc.perform(post("/api/v1/dev/aftersales/{as}/mock-refund", as2)

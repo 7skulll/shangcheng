@@ -93,11 +93,11 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
         OrderStatus orderStatus = OrderStatus.valueOf(order.getStatus());
         RefundStatus refundStatus = resolveRefundStatus(order);
         boolean noHoldAndNotRefunded = order.getActiveAftersaleNo() == null && refundStatus == RefundStatus.NONE;
-        boolean hasPayment = payment != null;
+        boolean hasRefundablePayment = payment != null && order.getPayAmount() > 0;
         Instant completedAt = toInstant(order.getCompletedAt());
 
-        boolean eligibleForRefundOnly = noHoldAndNotRefunded && hasPayment && orderStatus == OrderStatus.PAID;
-        boolean eligibleForReturnAndRefund = noHoldAndNotRefunded && hasPayment
+        boolean eligibleForRefundOnly = noHoldAndNotRefunded && hasRefundablePayment && orderStatus == OrderStatus.PAID;
+        boolean eligibleForReturnAndRefund = noHoldAndNotRefunded && hasRefundablePayment
                 && orderStatus == OrderStatus.COMPLETED
                 && completedAt != null
                 && !now.isAfter(completedAt.plus(RETURN_WINDOW));
@@ -161,6 +161,10 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
         }
         if (payment == null) {
             throw TradeException.conflict("PAYMENT_NOT_FOUND", "Payment record not found for order: " + orderNo);
+        }
+
+        if (order.getPayAmount() <= 0) {
+            throw TradeException.conflict("INVALID_REFUND_AMOUNT", "Order has no payment amount to refund: " + orderNo);
         }
 
         if (type == AftersaleType.REFUND_ONLY) {
@@ -279,7 +283,7 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
         OrderStatus orderStatus = OrderStatus.valueOf(order.getStatus());
         RefundStatus refundStatus = resolveRefundStatus(order);
 
-        RefundRecordEntity existing = refundRecordMapper.findByAftersaleNo(aftersaleNo);
+        RefundRecordEntity existing = refundRecordMapper.findByAftersaleNoForUpdate(aftersaleNo);
         if (existing != null && RefundRecordStatus.SUCCEEDED.name().equals(existing.getStatus())) {
             if (!orderNo.equals(existing.getOrderNo())) {
                 throw TradeException.conflict("AFTERSALE_ORDER_MISMATCH",

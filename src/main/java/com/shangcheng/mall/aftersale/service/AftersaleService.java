@@ -25,6 +25,7 @@ import com.shangcheng.mall.aftersale.port.TradeAftersalePort;
 import com.shangcheng.mall.aftersale.web.AftersaleDtos;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -256,7 +257,8 @@ public class AftersaleService {
     /**
      * 开发与测试环境的模拟退款确认。退款结果与工单状态同事务提交，失败保留待退款状态。
      */
-    @Transactional
+    // The trade service locks the order. After waiting, return the ticket committed by the winning refund.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AftersaleDtos.AftersaleResponse executeMockRefund(long operatorId, String aftersaleNo,
                                                              boolean simulateFailure, String failureReason) {
         AftersaleTicketEntity ticket = requireTicket(aftersaleNo);
