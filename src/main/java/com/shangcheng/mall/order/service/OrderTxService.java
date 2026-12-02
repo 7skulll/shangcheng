@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import com.shangcheng.mall.coupon.api.CouponTradeService;
+import com.shangcheng.mall.coupon.api.LockedCouponDiscount;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.SkuQuantity;
 import com.shangcheng.mall.order.domain.OrderStatus;
@@ -18,6 +20,7 @@ import com.shangcheng.mall.order.domain.TradeOrderItemEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderItemMapper;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
 import com.shangcheng.mall.order.port.CartCheckoutItem;
+import com.shangcheng.mall.order.port.OrderAddressSnapshot;
 import com.shangcheng.mall.order.port.OrderExpiryOutboxCommand;
 import com.shangcheng.mall.order.port.OrderOutboxPort;
 import com.shangcheng.mall.order.port.SkuCheckoutSnapshot;
@@ -33,15 +36,18 @@ public class OrderTxService {
     private final TradeOrderMapper orderMapper;
     private final TradeOrderItemMapper orderItemMapper;
     private final InventoryApplicationService inventoryService;
+    private final CouponTradeService couponTradeService;
     private final OrderOutboxPort outboxPort;
 
     public OrderTxService(TradeOrderMapper orderMapper,
                           TradeOrderItemMapper orderItemMapper,
                           InventoryApplicationService inventoryService,
+                          CouponTradeService couponTradeService,
                           OrderOutboxPort outboxPort) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.inventoryService = inventoryService;
+        this.couponTradeService = couponTradeService;
         this.outboxPort = outboxPort;
     }
 
@@ -51,6 +57,8 @@ public class OrderTxService {
                                           String requestHash,
                                           List<CartCheckoutItem> sortedItems,
                                           Map<Long, SkuCheckoutSnapshot> snapshots,
+                                          Long couponId,
+                                          OrderAddressSnapshot addressSnapshot,
                                           Instant now,
                                           Instant expireAt) {
         Instant truncatedNow = now.truncatedTo(ChronoUnit.MILLIS);
@@ -83,6 +91,16 @@ public class OrderTxService {
             skuQuantities.add(new SkuQuantity(item.skuId(), item.quantity()));
         }
 
+        long discountAmount = 0L;
+        Long appliedCouponId = null;
+        if (couponId != null) {
+            LockedCouponDiscount locked = couponTradeService.lockForOrder(
+                    userId, couponId, orderNo, totalAmount, truncatedNow);
+            appliedCouponId = locked.couponId();
+            discountAmount = locked.discountFen();
+        }
+        long payAmount = totalAmount - discountAmount;
+
         TradeOrderEntity orderEntity = new TradeOrderEntity();
         orderEntity.setOrderNo(orderNo);
         orderEntity.setUserId(userId);
@@ -91,8 +109,16 @@ public class OrderTxService {
         orderEntity.setStatus(OrderStatus.PENDING_PAYMENT.name());
         orderEntity.setCurrency("CNY");
         orderEntity.setTotalAmount(totalAmount);
-        orderEntity.setPayAmount(totalAmount);
+        orderEntity.setCouponId(appliedCouponId);
+        orderEntity.setDiscountAmount(discountAmount);
+        orderEntity.setPayAmount(payAmount);
         orderEntity.setExpireAt(expireAtUtc);
+        if (addressSnapshot != null) {
+            orderEntity.setAddressId(addressSnapshot.addressId());
+            orderEntity.setReceiverName(addressSnapshot.receiverName());
+            orderEntity.setReceiverPhone(addressSnapshot.receiverPhone());
+            orderEntity.setReceiverAddress(addressSnapshot.receiverAddress());
+        }
         orderEntity.setCreatedAt(nowUtc);
         orderEntity.setUpdatedAt(nowUtc);
         orderMapper.insert(orderEntity);

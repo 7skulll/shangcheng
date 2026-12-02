@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
+import com.shangcheng.mall.coupon.api.CouponTradeService;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.SkuQuantity;
 import com.shangcheng.mall.order.domain.OrderStatus;
@@ -35,17 +36,20 @@ public class MockPaymentService {
     private final TradeOrderItemMapper orderItemMapper;
     private final PaymentRecordMapper paymentRecordMapper;
     private final InventoryApplicationService inventoryService;
+    private final CouponTradeService couponTradeService;
     private final Clock clock;
 
     public MockPaymentService(TradeOrderMapper orderMapper,
                               TradeOrderItemMapper orderItemMapper,
                               PaymentRecordMapper paymentRecordMapper,
                               InventoryApplicationService inventoryService,
+                              CouponTradeService couponTradeService,
                               Clock clock) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.inventoryService = inventoryService;
+        this.couponTradeService = couponTradeService;
         this.clock = clock;
     }
 
@@ -76,6 +80,9 @@ public class MockPaymentService {
                     .map(i -> new SkuQuantity(i.getSkuId(), i.getQuantity()))
                     .toList();
             inventoryService.confirmForOrder(orderNo, skuQuantities, now);
+            if (order.getCouponId() != null) {
+                couponTradeService.useLockedForOrder(orderNo, now);
+            }
             return toResponse(payment, OrderStatus.PAID);
         }
 
@@ -87,15 +94,15 @@ public class MockPaymentService {
             throw TradeException.forbidden("ORDER_FORBIDDEN", "Access denied to order: " + orderNo);
         }
         OrderStatus status = OrderStatus.valueOf(current.getStatus());
-        if (status == OrderStatus.PAID) {
+        if (status == OrderStatus.PAID || status == OrderStatus.SHIPPED || status == OrderStatus.COMPLETED) {
             PaymentRecordEntity existingPayment = paymentRecordMapper.findByOrderNo(orderNo);
             if (existingPayment != null) {
-                return toResponse(existingPayment, OrderStatus.PAID);
+                return toResponse(existingPayment, status);
             }
             return new MockPayResponse(
                     null,
                     orderNo,
-                    OrderStatus.PAID,
+                    status,
                     PaymentStatus.SUCCEEDED,
                     CHANNEL_MOCK,
                     current.getCurrency(),

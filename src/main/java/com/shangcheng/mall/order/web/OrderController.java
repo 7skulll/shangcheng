@@ -34,7 +34,7 @@ public class OrderController {
         List<CartCheckoutItem> items = request.items().stream()
                 .map(i -> new CartCheckoutItem(i.skuId(), i.quantity(), i.cartVersion()))
                 .toList();
-        return orderService.createOrder(userId, idempotencyKey, items);
+        return orderService.createOrder(userId, idempotencyKey, items, request.couponId(), request.addressId());
     }
 
     @GetMapping("/{orderNo}")

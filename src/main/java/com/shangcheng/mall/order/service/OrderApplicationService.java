@@ -23,7 +23,10 @@ import com.shangcheng.mall.order.port.CartCheckoutItem;
 import com.shangcheng.mall.order.port.CartCheckoutPort;
 import com.shangcheng.mall.order.port.CartItemVersion;
 import com.shangcheng.mall.order.port.CatalogSkuReader;
+import com.shangcheng.mall.order.port.OrderAddressReader;
+import com.shangcheng.mall.order.port.OrderAddressSnapshot;
 import com.shangcheng.mall.order.port.SkuCheckoutSnapshot;
+import com.shangcheng.mall.order.web.OrderAddressResponse;
 import com.shangcheng.mall.order.web.OrderItemResponse;
 import com.shangcheng.mall.order.web.OrderResponse;
 import org.slf4j.Logger;
@@ -42,6 +45,7 @@ public class OrderApplicationService {
     private final OrderTxService orderTxService;
     private final CatalogSkuReader catalogSkuReader;
     private final CartCheckoutPort cartCheckoutPort;
+    private final OrderAddressReader orderAddressReader;
     private final TradeProperties tradeProperties;
     private final Clock clock;
 
@@ -50,6 +54,7 @@ public class OrderApplicationService {
                                    OrderTxService orderTxService,
                                    CatalogSkuReader catalogSkuReader,
                                    CartCheckoutPort cartCheckoutPort,
+                                   OrderAddressReader orderAddressReader,
                                    TradeProperties tradeProperties,
                                    Clock clock) {
         this.orderMapper = orderMapper;
@@ -57,16 +62,25 @@ public class OrderApplicationService {
         this.orderTxService = orderTxService;
         this.catalogSkuReader = catalogSkuReader;
         this.cartCheckoutPort = cartCheckoutPort;
+        this.orderAddressReader = orderAddressReader;
         this.tradeProperties = tradeProperties;
         this.clock = clock;
     }
 
     public OrderResponse createOrder(long userId, String idempotencyKey, List<CartCheckoutItem> requestedItems) {
+        return createOrder(userId, idempotencyKey, requestedItems, null, null);
+    }
+
+    public OrderResponse createOrder(long userId,
+                                     String idempotencyKey,
+                                     List<CartCheckoutItem> requestedItems,
+                                     Long couponId,
+                                     Long addressId) {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {
             throw TradeException.badRequest("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key header is required");
         }
         List<CartCheckoutItem> sortedItems = validateAndSortItems(requestedItems);
-        String requestHash = OrderRequestHasher.hashItems(sortedItems);
+        String requestHash = OrderRequestHasher.hashRequest(sortedItems, couponId, addressId);
 
         // Idempotency check BEFORE reading cart so retries succeed even after cart cleanup.
         TradeOrderEntity existing = orderMapper.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
@@ -82,10 +96,18 @@ public class OrderApplicationService {
             Map<Long, SkuCheckoutSnapshot> snapshots = catalogSkuReader.getSkuSnapshots(skuIds);
             verifyCatalogSnapshots(skuIds, snapshots);
 
+            OrderAddressSnapshot addressSnapshot = null;
+            if (addressId != null) {
+                addressSnapshot = orderAddressReader.findOwnedAddress(userId, addressId)
+                        .orElseThrow(() -> TradeException.notFound("ADDRESS_NOT_FOUND",
+                                "Address not found for current user: " + addressId));
+            }
+
             Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
             Instant expireAt = now.plus(tradeProperties.getOrderTimeout());
             created = orderTxService.createOrder(
-                    userId, idempotencyKey, requestHash, sortedItems, snapshots, now, expireAt);
+                    userId, idempotencyKey, requestHash, sortedItems, snapshots,
+                    couponId, addressSnapshot, now, expireAt);
         } catch (TradeException | DuplicateKeyException e) {
             // Another request can commit and clear the cart between our first lookup and validation.
             TradeOrderEntity raced = orderMapper.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
@@ -188,17 +210,30 @@ public class OrderApplicationService {
                         i.getLineAmount(),
                         i.getCartVersion()))
                 .toList();
+        OrderAddressResponse addressResponse = order.getReceiverAddress() == null
+                ? null
+                : new OrderAddressResponse(
+                        order.getAddressId(),
+                        order.getReceiverName(),
+                        order.getReceiverPhone(),
+                        order.getReceiverAddress());
+        long discountAmount = order.getDiscountAmount() == null ? 0L : order.getDiscountAmount();
         return new OrderResponse(
                 order.getOrderNo(),
                 order.getUserId(),
                 OrderStatus.valueOf(order.getStatus()),
                 order.getCurrency(),
                 order.getTotalAmount(),
+                order.getCouponId(),
+                discountAmount,
                 order.getPayAmount(),
                 toInstant(order.getExpireAt()),
                 toInstant(order.getPaidAt()),
+                toInstant(order.getShippedAt()),
+                toInstant(order.getCompletedAt()),
                 toInstant(order.getClosedAt()),
                 order.getCloseReason(),
+                addressResponse,
                 toInstant(order.getCreatedAt()),
                 itemResponses);
     }
