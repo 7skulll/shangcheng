@@ -16,9 +16,12 @@ public interface CouponCampaignMapper extends BaseMapper<CouponCampaignEntity> {
     @Select("""
             SELECT * FROM coupon_campaign
             WHERE status = 'ACTIVE'
+              AND claim_start_at <= #{now}
+              AND claim_end_at >= #{now}
+              AND valid_until > #{now}
             ORDER BY id DESC
             """)
-    List<CouponCampaignEntity> findActiveCampaigns();
+    List<CouponCampaignEntity> findActiveCampaigns(@Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE coupon_campaign
@@ -29,6 +32,7 @@ public interface CouponCampaignMapper extends BaseMapper<CouponCampaignEntity> {
               AND remaining_count > 0
               AND claim_start_at <= #{now}
               AND claim_end_at >= #{now}
+              AND valid_until > #{now}
             """)
     int decrementRemainingIfClaimable(@Param("campaignId") long campaignId,
                                       @Param("now") LocalDateTime now);

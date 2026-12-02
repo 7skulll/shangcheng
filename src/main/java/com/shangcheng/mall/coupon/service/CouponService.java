@@ -66,7 +66,7 @@ public class CouponService implements CouponTradeService {
 
     @Transactional(readOnly = true)
     public List<CouponDtos.CampaignResponse> listActiveCampaigns() {
-        return campaignMapper.findActiveCampaigns().stream()
+        return campaignMapper.findActiveCampaigns(toUtc(clock.instant())).stream()
                 .map(CouponService::toCampaignResponse)
                 .toList();
     }
@@ -88,6 +88,9 @@ public class CouponService implements CouponTradeService {
             }
             if (nowUtc.isBefore(campaign.getClaimStartAt()) || nowUtc.isAfter(campaign.getClaimEndAt())) {
                 throw CouponException.conflict("CAMPAIGN_OUT_OF_WINDOW", "Coupon campaign is outside claim window");
+            }
+            if (!campaign.getValidUntil().isAfter(nowUtc)) {
+                throw CouponException.conflict("CAMPAIGN_COUPON_EXPIRED", "Coupon validity window has ended");
             }
             throw CouponException.conflict("COUPON_SOLD_OUT", "Coupon campaign has no remaining coupons");
         }

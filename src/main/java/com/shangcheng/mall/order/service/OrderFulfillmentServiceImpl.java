@@ -44,10 +44,10 @@ public class OrderFulfillmentServiceImpl implements OrderFulfillmentService {
             throw TradeException.notFound("ORDER_NOT_FOUND", "Order not found: " + orderNo);
         }
         OrderStatus status = OrderStatus.valueOf(current.getStatus());
-        if (status == OrderStatus.SHIPPED) {
+        if (status == OrderStatus.SHIPPED || status == OrderStatus.COMPLETED) {
             return new OrderFulfillmentResult(
                     orderNo,
-                    OrderStatus.SHIPPED,
+                    status,
                     OrderFulfillmentOutcome.ALREADY_SHIPPED,
                     toInstant(current.getShippedAt()));
         }

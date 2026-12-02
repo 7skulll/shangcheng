@@ -12,17 +12,20 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@EnabledIfEnvironmentVariable(named = "MALL_DB_PASSWORD", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "MALL_UPGRADE_DB_URL", matches = ".+")
 class V3ToV5MigrationUpgradeTest {
 
     @Test
     void upgradesFromV3WithLegacyOrdersToV5Cleanly() throws Exception {
-        String url = System.getenv().getOrDefault(
-                "MALL_UPGRADE_DB_URL", "jdbc:mysql://127.0.0.1:3306/mall_sc005_upgrade_test");
+        String url = System.getenv("MALL_UPGRADE_DB_URL");
         String user = System.getenv().getOrDefault("MALL_DB_USERNAME", "mall");
         String password = System.getenv("MALL_DB_PASSWORD");
 
-        // Clean and migrate only up to V3
+        try (Connection conn = DriverManager.getConnection(url, user, password)) {
+            assertThat(conn.getCatalog()).isEqualTo("mall_sc005_upgrade_test");
+        }
+
+        // Clean the dedicated upgrade schema and migrate only up to V3.
         Flyway flywayV3 = Flyway.configure()
                 .dataSource(url, user, password)
                 .locations("classpath:db/migration")
@@ -52,7 +55,7 @@ class V3ToV5MigrationUpgradeTest {
                 .load();
         flywayLatest.migrate();
 
-        // Verify legacy V3 order reads discount_amount = 0, nullable snapshot fields, and supports existing payment update
+        // Verify legacy V3 order reads discount_amount = 0, nullable snapshot fields,
         try (Connection conn = DriverManager.getConnection(url, user, password);
              PreparedStatement ps = conn.prepareStatement(
                      "SELECT status, total_amount, coupon_id, discount_amount, pay_amount, receiver_address "

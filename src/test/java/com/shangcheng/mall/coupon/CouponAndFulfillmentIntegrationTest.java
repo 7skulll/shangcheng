@@ -190,6 +190,35 @@ class CouponAndFulfillmentIntegrationTest {
     }
 
     @Test
+    void campaignListExcludesFutureClosedAndExpiredWindowsAndExpiredClaimKeepsStock() throws Exception {
+        Instant now = clock.instant();
+        CouponDtos.CampaignResponse active = couponService.createCampaign(new CouponDtos.CreateCampaignRequest(
+                "Open", 1000L, 100L, 1, now, now.plusSeconds(60), now, now.plusSeconds(300)));
+        CouponDtos.CampaignResponse future = couponService.createCampaign(new CouponDtos.CreateCampaignRequest(
+                "Future", 1000L, 100L, 1, now.plusSeconds(1), now.plusSeconds(60), now, now.plusSeconds(300)));
+        CouponDtos.CampaignResponse closed = couponService.createCampaign(new CouponDtos.CreateCampaignRequest(
+                "Closed", 1000L, 100L, 1, now.minusSeconds(60), now.minusSeconds(1), now, now.plusSeconds(300)));
+        CouponDtos.CampaignResponse expired = couponService.createCampaign(new CouponDtos.CreateCampaignRequest(
+                "Expired", 1000L, 100L, 1, now.minusSeconds(60), now.plusSeconds(60), now.minusSeconds(60), now));
+
+        MvcResult result = mockMvc.perform(get("/api/v1/coupons/campaigns"))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Long> listedIds = new ArrayList<>();
+        objectMapper.readTree(result.getResponse().getContentAsString())
+                .forEach(item -> listedIds.add(item.path("campaignId").asLong()));
+        assertThat(listedIds).contains(active.campaignId())
+                .doesNotContain(future.campaignId(), closed.campaignId(), expired.campaignId());
+
+        TokenInfo buyer = issueToken("expiry-" + UUID.randomUUID(), "BUYER");
+        mockMvc.perform(post("/api/v1/coupons/campaigns/{campaignId}/claim", expired.campaignId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CAMPAIGN_COUPON_EXPIRED"));
+        assertThat(campaignMapper.selectById(expired.campaignId()).getRemainingCount()).isEqualTo(1);
+    }
+
+    @Test
     void concurrentCampaignClaimRespectsStockLimitAndPerUserUniqueness() throws Exception {
         Instant now = clock.instant();
         CouponDtos.CampaignResponse campaign = couponService.createCampaign(new CouponDtos.CreateCampaignRequest(
@@ -471,6 +500,11 @@ class CouponAndFulfillmentIntegrationTest {
             OrderFulfillmentResult recv2 = fulfillmentService.confirmOrderReceived(buyer.userId(), orderNo);
             assertThat(recv2.status()).isEqualTo(OrderStatus.COMPLETED);
             assertThat(recv2.outcome()).isEqualTo(OrderFulfillmentOutcome.ALREADY_COMPLETED);
+
+            OrderFulfillmentResult shipOnCompleted = fulfillmentService.markOrderShipped(orderNo);
+            assertThat(shipOnCompleted.status()).isEqualTo(OrderStatus.COMPLETED);
+            assertThat(shipOnCompleted.outcome()).isEqualTo(OrderFulfillmentOutcome.ALREADY_SHIPPED);
+            assertThat(shipOnCompleted.transitionedAt()).isEqualTo(ship1.transitionedAt());
 
             // Repeat mockPay & late closeExpiredOrder on COMPLETED order preserve COMPLETED state
             MockPayResponse payOnCompleted = mockPaymentService.mockPay(buyer.userId(), orderNo);
