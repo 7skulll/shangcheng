@@ -112,4 +112,4 @@ docker run --rm --network shangcheng_default \
 
 停止开发环境可运行 `docker compose --profile app down`。命名卷保留 MySQL、Redis 和 RocketMQ 数据。
 
-协作和任务分工见 [AGENTS.md](AGENTS.md) 与[第一批计划](docs/plan-01.md)。
+协作约定见 [AGENTS.md](AGENTS.md)。当前进度与任务分工见[商城开发总路线](docs/roadmap.md)。
