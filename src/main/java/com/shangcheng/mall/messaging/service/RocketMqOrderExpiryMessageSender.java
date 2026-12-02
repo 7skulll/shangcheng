@@ -7,11 +7,13 @@ import java.time.ZoneOffset;
 
 import com.shangcheng.mall.messaging.config.MessagingProperties;
 import com.shangcheng.mall.messaging.domain.OutboxEventEntity;
+import com.shangcheng.mall.messaging.domain.OutboxMessageType;
 import jakarta.annotation.PreDestroy;
 import org.apache.rocketmq.client.apis.ClientConfiguration;
 import org.apache.rocketmq.client.apis.ClientException;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.message.Message;
+import org.apache.rocketmq.client.apis.message.MessageBuilder;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,20 +40,27 @@ public class RocketMqOrderExpiryMessageSender implements OrderExpiryMessageSende
     @Override
     public void send(OutboxEventEntity event) throws Exception {
         ClientServiceProvider provider = ClientServiceProvider.loadService();
-        Instant now = Instant.now();
-        Instant deliverAt = event.getDeliverAt().toInstant(ZoneOffset.UTC);
-        long deliveryTimestamp = deliverAt.isAfter(now) ? deliverAt.toEpochMilli() : now.toEpochMilli();
+        boolean normal = OutboxMessageType.NORMAL.name().equalsIgnoreCase(event.getMessageType());
+        String targetTopic = (event.getTopic() != null && !event.getTopic().isBlank())
+                ? event.getTopic()
+                : (normal ? properties.getTradeEventsTopic() : properties.getOrderExpiryTopic());
 
-        Message message = provider.newMessageBuilder()
-                .setTopic(properties.getOrderExpiryTopic())
+        MessageBuilder builder = provider.newMessageBuilder()
+                .setTopic(targetTopic)
                 .setKeys(event.getEventId())
                 .addProperty("eventId", event.getEventId())
                 .addProperty("eventType", event.getEventType())
                 .addProperty("orderNo", event.getAggregateId())
-                .setDeliveryTimestamp(deliveryTimestamp)
-                .setBody(event.getPayload().getBytes(StandardCharsets.UTF_8))
-                .build();
+                .setBody(event.getPayload().getBytes(StandardCharsets.UTF_8));
 
+        if (!normal) {
+            Instant now = Instant.now();
+            Instant deliverAt = event.getDeliverAt().toInstant(ZoneOffset.UTC);
+            long deliveryTimestamp = deliverAt.isAfter(now) ? deliverAt.toEpochMilli() : now.toEpochMilli();
+            builder.setDeliveryTimestamp(deliveryTimestamp);
+        }
+
+        Message message = builder.build();
         try {
             getOrCreateProducer(provider).send(message);
         } catch (Exception ex) {
@@ -74,7 +83,7 @@ public class RocketMqOrderExpiryMessageSender implements OrderExpiryMessageSende
                         .build();
                 this.producer = provider.newProducerBuilder()
                         .setClientConfiguration(config)
-                        .setTopics(properties.getOrderExpiryTopic())
+                        .setTopics(properties.getOrderExpiryTopic(), properties.getTradeEventsTopic())
                         .build();
             }
             return this.producer;
