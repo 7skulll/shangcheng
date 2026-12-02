@@ -1,0 +1,121 @@
+name: shangcheng
+
+services:
+  mysql:
+    image: mysql:8.4.8
+    environment:
+      MYSQL_DATABASE: mall
+      MYSQL_USER: mall
+      MYSQL_PASSWORD: ${MALL_DB_PASSWORD:?Set MALL_DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=tcp -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  redis:
+    image: redis:7.4.7
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  namesrv:
+    image: apache/rocketmq:5.3.4
+    command: ["sh", "mqnamesrv"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/9876"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rocketmq-storage:
+    image: apache/rocketmq:5.3.4
+    user: "0:0"
+    command: ["chown", "rocketmq:rocketmq", "/home/rocketmq/store"]
+    volumes:
+      - rocketmq-data:/home/rocketmq/store
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.4
+    command: ["sh", "mqbroker", "-c", "/mall/broker.conf"]
+    environment:
+      NAMESRV_ADDR: namesrv:9876
+      JAVA_OPT_EXT: "-Xms256m -Xmx512m -Xmn128m -XX:MaxDirectMemorySize=512m"
+    depends_on:
+      namesrv:
+        condition: service_healthy
+      rocketmq-storage:
+        condition: service_completed_successfully
+    volumes:
+      - rocketmq-data:/home/rocketmq/store
+      - ./docker/rocketmq/broker.conf:/mall/broker.conf:ro
+    healthcheck:
+      test: ["CMD", "bash", "-o", "pipefail", "-c", "sh mqadmin clusterList -n namesrv:9876 | grep broker-a"]
+      interval: 10s
+      timeout: 8s
+      retries: 18
+
+  rocketmq:
+    image: apache/rocketmq:5.3.4
+    command: ["sh", "mqproxy", "-n", "namesrv:9876", "-pm", "cluster", "-pc", "/mall/proxy.json"]
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx512m -Xmn128m -XX:MaxDirectMemorySize=512m"
+    depends_on:
+      rocketmq-broker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${MALL_ROCKETMQ_HOST_PORT:-18081}:8081"
+    volumes:
+      - ./docker/rocketmq/proxy.json:/mall/proxy.json:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/8081"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rocketmq-init:
+    image: apache/rocketmq:5.3.4
+    command: ["sh", "/mall/init-topics.sh"]
+    volumes:
+      - ./docker/rocketmq/init-topics.sh:/mall/init-topics.sh:ro
+    depends_on:
+      rocketmq:
+        condition: service_healthy
+
+  app:
+    profiles: ["app"]
+    build: .
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      MALL_DB_URL: jdbc:mysql://mysql:3306/mall
+      MALL_DB_USERNAME: mall
+      MALL_DB_PASSWORD: ${MALL_DB_PASSWORD:?Set MALL_DB_PASSWORD in .env}
+      MALL_REDIS_HOST: redis
+      MALL_REDIS_PORT: 6379
+      MALL_ROCKETMQ_ENDPOINT: rocketmq:8081
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rocketmq-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  mysql-data:
+  redis-data:
+  rocketmq-data:

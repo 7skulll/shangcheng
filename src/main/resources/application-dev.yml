@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: ${MALL_DB_URL:jdbc:mysql://127.0.0.1:3306/mall}
+    username: ${MALL_DB_USERNAME:mall}
+  data:
+    redis:
+      host: ${MALL_REDIS_HOST:127.0.0.1}
+      port: ${MALL_REDIS_PORT:6379}
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+mall:
+  rocketmq:
+    endpoint: ${MALL_ROCKETMQ_ENDPOINT:127.0.0.1:18081}

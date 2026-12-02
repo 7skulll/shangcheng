@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+sh mqadmin updateTopic -n namesrv:9876 -c DefaultCluster -t mall_probe_normal -a +message.type=NORMAL
+sh mqadmin updateTopic -n namesrv:9876 -c DefaultCluster -t mall_probe_delay -a +message.type=DELAY
+sh mqadmin updateSubGroup -n namesrv:9876 -c DefaultCluster -g mall_probe_normal_group
+sh mqadmin updateSubGroup -n namesrv:9876 -c DefaultCluster -g mall_probe_delay_group

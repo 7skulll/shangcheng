@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: mall
+  datasource:
+    url: ${MALL_DB_URL}
+    username: ${MALL_DB_USERNAME}
+    password: ${MALL_DB_PASSWORD}
+  data:
+    redis:
+      host: ${MALL_REDIS_HOST}
+      port: ${MALL_REDIS_PORT}
+      connect-timeout: 2s
+      timeout: 2s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
+
+mall:
+  rocketmq:
+    endpoint: ${MALL_ROCKETMQ_ENDPOINT}
