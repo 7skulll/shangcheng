@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 
 import com.shangcheng.mall.order.api.OrderFulfillmentOutcome;
 import com.shangcheng.mall.order.api.OrderFulfillmentResult;
@@ -87,6 +88,12 @@ public class OrderFulfillmentServiceImpl implements OrderFulfillmentService {
         }
         throw TradeException.conflict("ORDER_NOT_SHIPPED",
                 "Order cannot transition to COMPLETED from status " + status + ": " + orderNo);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Long> findOrderOwnerId(String orderNo) {
+        return Optional.ofNullable(orderMapper.findByOrderNo(orderNo)).map(TradeOrderEntity::getUserId);
     }
 
     private static boolean hasAddressSnapshot(TradeOrderEntity order) {

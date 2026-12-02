@@ -69,7 +69,9 @@ class CheckoutIntegrationTest {
         postJson(stockPath, buyer, "{\"availableQty\":3}", 403);
         postJson(stockPath, admin, "{\"availableQty\":3}", 200);
 
-        String paid = checkout(buyer, sku, "pay-" + runId);
+        long paidCoupon = claimCoupon(admin, buyer, "pay-" + runId);
+        String paid = checkout(buyer, sku, "pay-" + runId, paidCoupon);
+        assertThat(couponStatus(paidCoupon)).isEqualTo("LOCKED");
         mvc.perform(get("/api/v1/orders/" + paid).header(HttpHeaders.AUTHORIZATION, "Bearer " + otherBuyer))
                 .andExpect(status().isForbidden());
         String payPath = "/api/v1/dev/orders/" + paid + "/mock-pay";
@@ -77,11 +79,15 @@ class CheckoutIntegrationTest {
         assertThat(postJson(payPath, buyer, null, 200).path("paymentNo").asText())
                 .isEqualTo(payment.path("paymentNo").asText());
         assertThat(inventory.getInventory(sku).orElseThrow().availableQty()).isEqualTo(2);
+        assertThat(couponStatus(paidCoupon)).isEqualTo("USED");
 
-        String expired = checkout(buyer, sku, "mq-" + runId);
+        long mqCoupon = claimCoupon(admin, buyer, "mq-" + runId);
+        String expired = checkout(buyer, sku, "mq-" + runId, mqCoupon);
+        assertThat(couponStatus(mqCoupon)).isEqualTo("LOCKED");
         assertThat(orderStatus(expired)).isEqualTo("PENDING_PAYMENT");
         assertThat(inventory.getInventory(sku).orElseThrow().reservedQty()).isEqualTo(1);
         await(() -> "CLOSED".equals(orderStatus(expired)) && consumed(expired) == 1);
+        assertThat(couponStatus(mqCoupon)).isEqualTo("AVAILABLE");
         assertThat(inventory.getInventory(sku).orElseThrow().availableQty()).isEqualTo(2);
 
         // Reprocess the exact persisted event through the transaction used by the MQ consumer.
@@ -94,8 +100,11 @@ class CheckoutIntegrationTest {
         messaging.setRelayEnabled(false);
         messaging.setScanEnabled(true);
         try {
-            fallback = checkout(buyer, sku, "scan-" + runId);
+            long scanCoupon = claimCoupon(admin, buyer, "scan-" + runId);
+            fallback = checkout(buyer, sku, "scan-" + runId, scanCoupon);
+            assertThat(couponStatus(scanCoupon)).isEqualTo("LOCKED");
             await(() -> "CLOSED".equals(orderStatus(fallback)));
+            assertThat(couponStatus(scanCoupon)).isEqualTo("AVAILABLE");
             assertThat(consumed(fallback)).isZero();
             assertThat(jdbc.queryForObject("SELECT status FROM outbox_event WHERE aggregate_id = ?",
                     String.class, fallback)).isEqualTo("PENDING");
@@ -110,25 +119,41 @@ class CheckoutIntegrationTest {
         assertThat(inventory.getInventory(sku).orElseThrow().reservedQty()).isZero();
     }
 
-    private String checkout(String buyer, long sku, String key) throws Exception {
+    private String checkout(String buyer, long sku, String key, long couponId) throws Exception {
         JsonNode line = postJson("/api/v1/cart/items", buyer,
                 "{\"skuId\":%d,\"quantity\":1}".formatted(sku), 201);
         String body = """
-                {"items":[{"skuId":%d,"quantity":1,"cartVersion":%d}]}
-                """.formatted(sku, line.path("version").asLong());
+                {"items":[{"skuId":%d,"quantity":1,"cartVersion":%d}],"couponId":%d}
+                """.formatted(sku, line.path("version").asLong(), couponId);
         MockHttpServletRequestBuilder request = post("/api/v1/orders")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body);
         JsonNode order = json.readTree(mvc.perform(request).andExpect(status().isOk())
-                .andExpect(jsonPath("$.payAmount").value(1490))
+                .andExpect(jsonPath("$.discountAmount").value(490))
+                .andExpect(jsonPath("$.payAmount").value(1000))
                 .andReturn().getResponse().getContentAsString());
         String orderNo = order.path("orderNo").asText();
         mvc.perform(get("/api/v1/cart").header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
         mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.orderNo").value(orderNo));
         return orderNo;
+    }
+
+    private long claimCoupon(String admin, String buyer, String name) throws Exception {
+        Instant now = Instant.now();
+        JsonNode campaign = postJson("/api/v1/admin/coupons/campaigns", admin, """
+                {"name":"%s","minSpendFen":1000,"discountFen":490,"totalCount":1,
+                 "claimStartAt":"%s","claimEndAt":"%s","validFrom":"%s","validUntil":"%s"}
+                """.formatted(name, now.minusSeconds(10), now.plusSeconds(120), now.minusSeconds(10),
+                now.plusSeconds(300)), 201);
+        return postJson("/api/v1/coupons/campaigns/" + campaign.path("campaignId").asLong() + "/claim",
+                buyer, null, 201).path("couponId").asLong();
+    }
+
+    private String couponStatus(long couponId) {
+        return jdbc.queryForObject("SELECT status FROM user_coupon WHERE id = ?", String.class, couponId);
     }
 
     private String token(String username, String role) throws Exception {

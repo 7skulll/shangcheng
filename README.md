@@ -64,7 +64,16 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 | 买家 | `POST /api/v1/orders`，请求体包含 `skuId`、`quantity` 和 `cartVersion`，请求头提供 `Idempotency-Key`。 |
 | 买家 | `POST /api/v1/dev/orders/{orderNo}/mock-pay` 模拟支付，或等待超时关单后通过 `GET /api/v1/orders/{orderNo}` 查询。 |
 
-下单请求格式见[首批结算契约](docs/contracts/checkout-v1.md)。默认待支付时长为 15 分钟，可在本机给启动命令追加 `--mall.trade.order-timeout=PT10S` 缩短。关单由 RocketMQ 延时消息触发，定时扫描负责补偿。
+下单请求格式见[首批结算契约](docs/contracts/checkout-v1.md)与[优惠券及履约契约](docs/contracts/checkout-v2.md)。默认待支付时长为 15 分钟，可在本机给启动命令追加 `--mall.trade.order-timeout=PT10S` 缩短。关单由 RocketMQ 延时消息触发，定时扫描负责补偿。
+
+带券履约可在同一套开发环境验证。
+
+| 身份 | 操作 |
+| --- | --- |
+| 管理员 | `POST /api/v1/admin/coupons/campaigns` 创建满减活动。 |
+| 买家 | `POST /api/v1/coupons/campaigns/{campaignId}/claim` 领券，`POST /api/v1/addresses` 建立地址。下单时传入 `couponId` 和 `addressId`。 |
+| 管理员 | 支付后调用 `POST /api/v1/admin/orders/{orderNo}/ship`，提交 `carrier` 和 `trackingNo`。 |
+| 买家 | `GET /api/v1/orders/{orderNo}/shipment` 查询物流，`POST /api/v1/orders/{orderNo}/confirm-receipt` 确认收货。 |
 
 ## 集成测试
 
@@ -74,11 +83,13 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 set -a
 . ./.env
 set +a
-MALL_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/mall_sc004_test \
+MALL_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/mall_sc007_test \
 MALL_ROCKETMQ_PROBE=true ./mvnw -B clean verify
 ```
 
 测试环境可用 `MALL_REDIS_PORT` 和 `MALL_ROCKETMQ_ENDPOINT` 指定 Redis 与 RocketMQ 端点。真实 Broker 重启测试需要额外设置 `MALL_BROKER_OUTAGE_TEST=true`，并通过 `MALL_TEST_BROKER_CONTAINER` 指向隔离环境的 Broker 容器。
+
+升级测试需要额外设置 `MALL_UPGRADE_DB_URL`，并指向隔离的 `mall_sc005_upgrade_test`。该用例会清空此测试库，再验证 V3 到 V5 的迁移。
 
 ## RocketMQ 收发探针
 
