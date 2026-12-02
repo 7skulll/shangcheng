@@ -124,6 +124,42 @@ public class InventoryApplicationServiceImpl implements InventoryApplicationServ
         }
     }
 
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean restockForAftersale(String aftersaleNo,
+                                       InventoryActionType actionType,
+                                       List<SkuQuantity> items,
+                                       Instant now) {
+        if (aftersaleNo == null || aftersaleNo.isBlank()) {
+            throw new IllegalArgumentException("aftersaleNo must not be blank");
+        }
+        if (actionType != InventoryActionType.REFUND_RESTOCK && actionType != InventoryActionType.RETURN_RESTOCK) {
+            throw new IllegalArgumentException("Unsupported restock actionType: " + actionType);
+        }
+        LocalDateTime timestamp = toUtcDateTime(now);
+        boolean anyRestocked = false;
+        for (SkuQuantity item : sortBySkuId(items)) {
+            int inserted = ledgerMapper.insertIgnore(
+                    aftersaleNo, item.skuId(), actionType.name(),
+                    item.quantity(), item.quantity(), 0, timestamp);
+            if (inserted == 1) {
+                int updated = inventoryMapper.restock(item.skuId(), item.quantity(), timestamp);
+                if (updated != 1) {
+                    throw new InventoryStateException(
+                            "Failed to restock sold inventory for aftersaleNo=" + aftersaleNo + ", skuId=" + item.skuId());
+                }
+                anyRestocked = true;
+            }
+        }
+        return anyRestocked;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasAftersaleRestock(String aftersaleNo, InventoryActionType actionType) {
+        return ledgerMapper.countByBizNoAndActionType(aftersaleNo, actionType.name()) > 0;
+    }
+
     private List<SkuQuantity> sortBySkuId(List<SkuQuantity> items) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("items must not be empty");

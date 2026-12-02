@@ -45,6 +45,15 @@ public interface SkuInventoryMapper extends BaseMapper<SkuInventoryEntity> {
 
     @Update("""
             UPDATE sku_inventory
+            SET available_qty = available_qty + #{qty},
+                version = version + 1,
+                updated_at = #{now}
+            WHERE sku_id = #{skuId}
+            """)
+    int restock(@Param("skuId") long skuId, @Param("qty") int qty, @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE sku_inventory
             SET available_qty = #{availableQty},
                 version = version + 1,
                 updated_at = #{now}

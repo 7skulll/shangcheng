@@ -25,6 +25,10 @@ public class TradeOrderEntity {
     private LocalDateTime paidAt;
     private LocalDateTime shippedAt;
     private LocalDateTime completedAt;
+    private String activeAftersaleNo;
+    private String refundStatus;
+    private Long refundedAmount;
+    private LocalDateTime refundedAt;
     private LocalDateTime closedAt;
     private String closeReason;
     private Long addressId;
@@ -216,5 +220,37 @@ public class TradeOrderEntity {
 
     public void setReceiverAddress(String receiverAddress) {
         this.receiverAddress = receiverAddress;
+    }
+
+    public String getActiveAftersaleNo() {
+        return activeAftersaleNo;
+    }
+
+    public void setActiveAftersaleNo(String activeAftersaleNo) {
+        this.activeAftersaleNo = activeAftersaleNo;
+    }
+
+    public String getRefundStatus() {
+        return refundStatus;
+    }
+
+    public void setRefundStatus(String refundStatus) {
+        this.refundStatus = refundStatus;
+    }
+
+    public Long getRefundedAmount() {
+        return refundedAmount;
+    }
+
+    public void setRefundedAmount(Long refundedAmount) {
+        this.refundedAmount = refundedAmount;
+    }
+
+    public LocalDateTime getRefundedAt() {
+        return refundedAt;
+    }
+
+    public void setRefundedAt(LocalDateTime refundedAt) {
+        this.refundedAt = refundedAt;
     }
 }

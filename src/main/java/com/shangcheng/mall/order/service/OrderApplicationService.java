@@ -14,6 +14,7 @@ import java.util.Set;
 
 import com.shangcheng.mall.order.config.TradeProperties;
 import com.shangcheng.mall.order.domain.OrderStatus;
+import com.shangcheng.mall.order.domain.RefundStatus;
 import com.shangcheng.mall.order.domain.TradeException;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.domain.TradeOrderItemEntity;
@@ -218,10 +219,18 @@ public class OrderApplicationService {
                         order.getReceiverPhone(),
                         order.getReceiverAddress());
         long discountAmount = order.getDiscountAmount() == null ? 0L : order.getDiscountAmount();
+        RefundStatus refundStatus = order.getRefundStatus() == null
+                ? RefundStatus.NONE
+                : RefundStatus.valueOf(order.getRefundStatus());
+        long refundedAmount = order.getRefundedAmount() == null ? 0L : order.getRefundedAmount();
         return new OrderResponse(
                 order.getOrderNo(),
                 order.getUserId(),
                 OrderStatus.valueOf(order.getStatus()),
+                refundStatus,
+                order.getActiveAftersaleNo(),
+                refundedAmount,
+                toInstant(order.getRefundedAt()),
                 order.getCurrency(),
                 order.getTotalAmount(),
                 order.getCouponId(),

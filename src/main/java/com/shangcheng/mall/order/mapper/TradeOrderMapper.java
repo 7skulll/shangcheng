@@ -16,6 +16,9 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
     @Select("SELECT * FROM trade_order WHERE order_no = #{orderNo}")
     TradeOrderEntity findByOrderNo(@Param("orderNo") String orderNo);
 
+    @Select("SELECT * FROM trade_order WHERE order_no = #{orderNo} FOR UPDATE")
+    TradeOrderEntity findByOrderNoForUpdate(@Param("orderNo") String orderNo);
+
     @Select("SELECT * FROM trade_order WHERE user_id = #{userId} AND idempotency_key = #{idempotencyKey}")
     TradeOrderEntity findByUserIdAndIdempotencyKey(@Param("userId") long userId,
                                                    @Param("idempotencyKey") String idempotencyKey);
@@ -55,12 +58,67 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
                 updated_at = #{now}
             WHERE order_no = #{orderNo}
               AND status = 'PAID'
+              AND active_aftersale_no IS NULL
+              AND refund_status = 'NONE'
               AND receiver_name IS NOT NULL AND receiver_name <> ''
               AND receiver_phone IS NOT NULL AND receiver_phone <> ''
               AND receiver_address IS NOT NULL AND receiver_address <> ''
             """)
     int markShippedIfPaidWithAddress(@Param("orderNo") String orderNo,
                                      @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET active_aftersale_no = #{aftersaleNo},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND active_aftersale_no IS NULL
+              AND refund_status = 'NONE'
+            """)
+    int reserveAftersaleHold(@Param("orderNo") String orderNo,
+                             @Param("aftersaleNo") String aftersaleNo,
+                             @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET active_aftersale_no = NULL,
+                refund_status = 'NONE',
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND active_aftersale_no = #{aftersaleNo}
+              AND refund_status <> 'REFUNDED'
+            """)
+    int releaseAftersaleHold(@Param("orderNo") String orderNo,
+                             @Param("aftersaleNo") String aftersaleNo,
+                             @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET refund_status = 'REFUND_PENDING',
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND active_aftersale_no = #{aftersaleNo}
+              AND refund_status IN ('NONE', 'REFUND_PENDING')
+            """)
+    int markRefundPending(@Param("orderNo") String orderNo,
+                          @Param("aftersaleNo") String aftersaleNo,
+                          @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET active_aftersale_no = NULL,
+                refund_status = 'REFUNDED',
+                refunded_amount = #{refundedAmount},
+                refunded_at = #{now},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND active_aftersale_no = #{aftersaleNo}
+              AND refund_status <> 'REFUNDED'
+            """)
+    int markRefunded(@Param("orderNo") String orderNo,
+                     @Param("aftersaleNo") String aftersaleNo,
+                     @Param("refundedAmount") long refundedAmount,
+                     @Param("now") LocalDateTime now);
 
     @Update("""
             UPDATE trade_order
