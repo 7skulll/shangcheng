@@ -4,5 +4,7 @@ public enum InventoryActionType {
     INIT,
     RESERVE,
     CONFIRM,
-    RELEASE
+    RELEASE,
+    REFUND_RESTOCK,
+    RETURN_RESTOCK
 }

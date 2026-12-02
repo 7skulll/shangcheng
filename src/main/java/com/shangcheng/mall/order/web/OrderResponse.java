@@ -4,11 +4,16 @@ import java.time.Instant;
 import java.util.List;
 
 import com.shangcheng.mall.order.domain.OrderStatus;
+import com.shangcheng.mall.order.domain.RefundStatus;
 
 public record OrderResponse(
         String orderNo,
         long userId,
         OrderStatus status,
+        RefundStatus refundStatus,
+        String activeAftersaleNo,
+        long refundedAmount,
+        Instant refundedAt,
         String currency,
         long totalAmount,
         Long couponId,

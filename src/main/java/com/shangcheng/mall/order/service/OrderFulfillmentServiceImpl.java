@@ -11,6 +11,7 @@ import com.shangcheng.mall.order.api.OrderFulfillmentOutcome;
 import com.shangcheng.mall.order.api.OrderFulfillmentResult;
 import com.shangcheng.mall.order.api.OrderFulfillmentService;
 import com.shangcheng.mall.order.domain.OrderStatus;
+import com.shangcheng.mall.order.domain.RefundStatus;
 import com.shangcheng.mall.order.domain.TradeException;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
@@ -52,9 +53,19 @@ public class OrderFulfillmentServiceImpl implements OrderFulfillmentService {
                     OrderFulfillmentOutcome.ALREADY_SHIPPED,
                     toInstant(current.getShippedAt()));
         }
-        if (status == OrderStatus.PAID && !hasAddressSnapshot(current)) {
-            throw TradeException.conflict("ORDER_ADDRESS_MISSING",
-                    "Order cannot be shipped without a receiver address snapshot: " + orderNo);
+        if (status == OrderStatus.PAID) {
+            if (RefundStatus.REFUNDED.name().equals(current.getRefundStatus())) {
+                throw TradeException.conflict("ORDER_ALREADY_REFUNDED",
+                        "Order has already been refunded and cannot be shipped: " + orderNo);
+            }
+            if (current.getActiveAftersaleNo() != null && !current.getActiveAftersaleNo().isBlank()) {
+                throw TradeException.conflict("ORDER_AFTERSALE_IN_PROGRESS",
+                        "Order has an active aftersale hold and cannot be shipped: " + orderNo);
+            }
+            if (!hasAddressSnapshot(current)) {
+                throw TradeException.conflict("ORDER_ADDRESS_MISSING",
+                        "Order cannot be shipped without a receiver address snapshot: " + orderNo);
+            }
         }
         throw TradeException.conflict("ORDER_NOT_PAID",
                 "Order cannot transition to SHIPPED from status " + status + ": " + orderNo);
