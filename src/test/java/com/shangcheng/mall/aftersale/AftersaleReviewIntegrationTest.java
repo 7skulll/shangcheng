@@ -358,7 +358,45 @@ class AftersaleReviewIntegrationTest {
                 .as("exactly one application wins").isEqualTo(1);
         assertThat(statuses.stream().filter(code -> code == 409).count()).isEqualTo(3);
         assertThat(ticketCount(orderNo)).isEqualTo(1);
-        verify(tradePort, times(1)).hold(eq(buyerId), eq(orderNo), anyString(), eq(AftersaleType.REFUND_ONLY));
+    }
+
+    @Test
+    void concurrentApproveAndRejectStrictlyResolvesToOneOutcome() throws Exception {
+        String runId = UUID.randomUUID().toString();
+        String buyer = token("race-rev-buyer-" + runId, "BUYER");
+        String admin = token("race-rev-admin-" + runId, "ADMIN");
+        long buyerId = userId(buyer);
+        String orderNo = "SC009-REV-RACE-" + runId;
+        String aftersaleNo = createRefundTicket(buyer, buyerId, orderNo);
+        when(tradePort.release(eq(orderNo), eq(aftersaleNo))).thenReturn(new AftersaleRelease(false));
+
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        try {
+            java.util.concurrent.Future<Integer> approveFuture = pool.submit(() -> {
+                start.await();
+                return mvc.perform(post("/api/v1/admin/aftersales/" + aftersaleNo + "/approve")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"note\":\"approve\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            java.util.concurrent.Future<Integer> rejectFuture = pool.submit(() -> {
+                start.await();
+                return mvc.perform(post("/api/v1/admin/aftersales/" + aftersaleNo + "/reject")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"note\":\"reject\"}"))
+                        .andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int approveStatus = approveFuture.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            int rejectStatus = rejectFuture.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(List.of(approveStatus, rejectStatus)).containsExactlyInAnyOrder(200, 409);
+            assertThat(ticketStatus(aftersaleNo)).isIn("REFUND_PENDING", "REJECTED");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private List<Integer> applyConcurrently(String token, String orderNo, int attempts) throws Exception {

@@ -53,7 +53,7 @@ public class AftersaleService {
     }
 
     /**
-     * 买家提交售后申请。工单创建与交易占位在同一事务中完成，占位失败整笔回滚。
+     * 买家提交售后申请。严格遵循锁顺序：先锁订单行（交易占位），再写入售后工单，任一步失败整笔回滚。
      */
     @Transactional
     public AftersaleDtos.AftersaleResponse apply(long userId, String orderNo,
@@ -61,16 +61,20 @@ public class AftersaleService {
         AftersaleOrderView view = tradePort.loadOrder(userId, orderNo);
         validateEligibility(view, type);
 
+        String aftersaleNo = generateAftersaleNo();
+        AftersaleHold hold = tradePort.hold(userId, orderNo, aftersaleNo, type);
+
         LocalDateTime now = now();
         AftersaleTicketEntity ticket = new AftersaleTicketEntity();
-        ticket.setAftersaleNo(generateAftersaleNo());
+        ticket.setAftersaleNo(aftersaleNo);
         ticket.setOrderNo(orderNo);
         ticket.setUserId(userId);
         ticket.setType(type.name());
         ticket.setStatus(AftersaleStatus.REQUESTED.name());
         ticket.setReason(trimToNull(reason));
-        ticket.setRefundAmount(0L);
-        ticket.setCurrency(view.currency() == null ? "CNY" : view.currency());
+        ticket.setRefundAmount(hold.refundableAmount());
+        ticket.setCurrency(hold.currency() == null ? (view.currency() == null ? "CNY" : view.currency()) : hold.currency());
+        ticket.setPaymentNo(hold.paymentNo());
         ticket.setCreatedAt(now);
         ticket.setUpdatedAt(now);
         try {
@@ -79,10 +83,6 @@ public class AftersaleService {
             throw AftersaleException.conflict("AFTERSALE_ALREADY_REQUESTED",
                     "Order already has an active aftersale request: " + orderNo);
         }
-
-        AftersaleHold hold = tradePort.hold(userId, orderNo, ticket.getAftersaleNo(), type);
-        ticketMapper.updateHoldAmount(ticket.getId(), hold.refundableAmount(),
-                hold.currency(), hold.paymentNo(), now);
         return toResponse(requireTicket(ticket.getAftersaleNo()));
     }
 
@@ -129,13 +129,18 @@ public class AftersaleService {
                 ? ticketMapper.approveToRefundPending(ticket.getId(), reviewerId, trimToNull(note), now)
                 : ticketMapper.approveToReturnPending(ticket.getId(), reviewerId, trimToNull(note), now);
         if (updated != 1) {
-            return toResponse(requireTicket(aftersaleNo));
+            AftersaleTicketEntity current = requireTicket(aftersaleNo);
+            if (statusOf(current) == target) {
+                return toResponse(current);
+            }
+            throw AftersaleException.conflict("AFTERSALE_STATE_CONFLICT",
+                    "Aftersale " + aftersaleNo + " changed concurrently to status " + current.getStatus());
         }
         return toResponse(requireTicket(aftersaleNo));
     }
 
     /**
-     * 管理员拒绝。工单更新与交易占位释放在同一事务中完成，释放失败则工单保持原状态。
+     * 管理员拒绝。先锁订单行释放交易占位，再更新工单状态，任一步失败整笔回滚。
      */
     @Transactional
     public AftersaleDtos.AftersaleResponse reject(long reviewerId, String aftersaleNo, String note) {
@@ -148,6 +153,7 @@ public class AftersaleService {
             throw AftersaleException.conflict("AFTERSALE_STATE_CONFLICT",
                     "Aftersale " + aftersaleNo + " cannot be rejected from status " + status);
         }
+        tradePort.release(ticket.getOrderNo(), aftersaleNo);
         int updated = ticketMapper.reject(ticket.getId(), reviewerId, trimToNull(note), now());
         if (updated != 1) {
             AftersaleTicketEntity current = requireTicket(aftersaleNo);
@@ -157,7 +163,6 @@ public class AftersaleService {
             throw AftersaleException.conflict("AFTERSALE_STATE_CONFLICT",
                     "Aftersale " + aftersaleNo + " changed concurrently");
         }
-        tradePort.release(ticket.getOrderNo(), aftersaleNo);
         return toResponse(requireTicket(aftersaleNo));
     }
 
