@@ -48,6 +48,33 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
                                       @Param("closeReason") String closeReason,
                                       @Param("now") LocalDateTime now);
 
+    @Update("""
+            UPDATE trade_order
+            SET status = 'SHIPPED',
+                shipped_at = #{now},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND status = 'PAID'
+              AND receiver_name IS NOT NULL AND receiver_name <> ''
+              AND receiver_phone IS NOT NULL AND receiver_phone <> ''
+              AND receiver_address IS NOT NULL AND receiver_address <> ''
+            """)
+    int markShippedIfPaidWithAddress(@Param("orderNo") String orderNo,
+                                     @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET status = 'COMPLETED',
+                completed_at = #{now},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND user_id = #{userId}
+              AND status = 'SHIPPED'
+            """)
+    int markCompletedIfShipped(@Param("orderNo") String orderNo,
+                               @Param("userId") long userId,
+                               @Param("now") LocalDateTime now);
+
     @Select("""
             <script>
             SELECT order_no, expire_at

@@ -7,6 +7,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 
+import com.shangcheng.mall.coupon.api.CouponTradeService;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.SkuQuantity;
 import com.shangcheng.mall.order.api.ExpiredOrderCursor;
@@ -29,15 +30,18 @@ public class OrderExpiryServiceImpl implements OrderExpiryService {
     private final TradeOrderMapper orderMapper;
     private final TradeOrderItemMapper orderItemMapper;
     private final InventoryApplicationService inventoryService;
+    private final CouponTradeService couponTradeService;
     private final Clock clock;
 
     public OrderExpiryServiceImpl(TradeOrderMapper orderMapper,
                                   TradeOrderItemMapper orderItemMapper,
                                   InventoryApplicationService inventoryService,
+                                  CouponTradeService couponTradeService,
                                   Clock clock) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.inventoryService = inventoryService;
+        this.couponTradeService = couponTradeService;
         this.clock = clock;
     }
 
@@ -56,6 +60,7 @@ public class OrderExpiryServiceImpl implements OrderExpiryService {
                     .map(i -> new SkuQuantity(i.getSkuId(), i.getQuantity()))
                     .toList();
             inventoryService.releaseForOrder(orderNo, skuQuantities, now);
+            couponTradeService.releaseLockedForOrder(orderNo, now);
             return new OrderCloseResult(orderNo, OrderCloseOutcome.CLOSED, OrderStatus.CLOSED);
         }
 
@@ -66,7 +71,8 @@ public class OrderExpiryServiceImpl implements OrderExpiryService {
         OrderStatus status = OrderStatus.valueOf(current.getStatus());
         return switch (status) {
             case CLOSED -> new OrderCloseResult(orderNo, OrderCloseOutcome.ALREADY_CLOSED, OrderStatus.CLOSED);
-            case PAID -> new OrderCloseResult(orderNo, OrderCloseOutcome.ALREADY_PAID, OrderStatus.PAID);
+            case PAID, SHIPPED, COMPLETED ->
+                    new OrderCloseResult(orderNo, OrderCloseOutcome.ALREADY_PAID, status);
             case PENDING_PAYMENT ->
                     new OrderCloseResult(orderNo, OrderCloseOutcome.NOT_EXPIRED, OrderStatus.PENDING_PAYMENT);
         };
