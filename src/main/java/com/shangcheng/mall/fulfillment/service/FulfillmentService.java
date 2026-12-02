@@ -69,7 +69,7 @@ public class FulfillmentService {
         }
 
         FulfillmentTransition transition = fulfillmentPort.markShipped(orderNo);
-        return toResponse(entity, transition.orderStatus(), toInstant(entity.getShippedAt()));
+        return toResponse(entity, transition.orderStatus());
     }
 
     /**
@@ -77,11 +77,15 @@ public class FulfillmentService {
      */
     @Transactional
     public FulfillmentDtos.ShipmentResponse confirmReceived(long userId, String orderNo) {
-        requireShipment(orderNo);
+        // Lock the shipment before advancing the trade status, matching the lock order of ship().
+        ShipmentEntity shipment = requireShipment(shipmentMapper.findByOrderNoForUpdate(orderNo), orderNo);
         FulfillmentTransition transition = fulfillmentPort.confirmReceived(userId, orderNo);
-        shipmentMapper.markReceived(orderNo, now());
-        ShipmentEntity current = requireShipment(orderNo);
-        return toResponse(current, transition.orderStatus(), toInstant(current.getReceivedAt()));
+        if (shipment.getReceivedAt() == null) {
+            LocalDateTime receivedAt = now();
+            shipmentMapper.markReceived(orderNo, receivedAt);
+            shipment.setReceivedAt(receivedAt);
+        }
+        return toResponse(shipment, transition.orderStatus());
     }
 
     /**
@@ -89,7 +93,7 @@ public class FulfillmentService {
      */
     @Transactional(readOnly = true)
     public FulfillmentDtos.ShipmentResponse getShipment(long viewerId, boolean admin, String orderNo) {
-        ShipmentEntity shipment = requireShipment(orderNo);
+        ShipmentEntity shipment = requireShipment(shipmentMapper.findByOrderNo(orderNo), orderNo);
         if (!admin) {
             long ownerId = fulfillmentPort.findOrderOwnerId(orderNo)
                     .orElseThrow(() -> FulfillmentException.notFound("ORDER_NOT_FOUND",
@@ -100,7 +104,7 @@ public class FulfillmentService {
             }
         }
         String status = shipment.getReceivedAt() == null ? STATUS_SHIPPED : STATUS_COMPLETED;
-        return toResponse(shipment, status, toInstant(shipment.getReceivedAt()));
+        return toResponse(shipment, status);
     }
 
     private FulfillmentDtos.ShipmentResponse repeatOrConflict(ShipmentEntity existing,
@@ -108,15 +112,14 @@ public class FulfillmentService {
         if (existing.getCarrier().equalsIgnoreCase(carrier)
                 && existing.getTrackingNo().equalsIgnoreCase(trackingNo)) {
             String status = existing.getReceivedAt() == null ? STATUS_SHIPPED : STATUS_COMPLETED;
-            return toResponse(existing, status, toInstant(existing.getReceivedAt()));
+            return toResponse(existing, status);
         }
         throw FulfillmentException.conflict("SHIPMENT_CONFLICT",
                 "Order " + existing.getOrderNo() + " was already shipped with carrier "
                         + existing.getCarrier() + " and tracking " + existing.getTrackingNo());
     }
 
-    private ShipmentEntity requireShipment(String orderNo) {
-        ShipmentEntity shipment = shipmentMapper.findByOrderNo(orderNo);
+    private static ShipmentEntity requireShipment(ShipmentEntity shipment, String orderNo) {
         if (shipment == null) {
             throw FulfillmentException.notFound("SHIPMENT_NOT_FOUND",
                     "Shipment not found for order: " + orderNo);
@@ -140,16 +143,14 @@ public class FulfillmentService {
         return LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.MILLIS), ZoneOffset.UTC);
     }
 
-    private static FulfillmentDtos.ShipmentResponse toResponse(ShipmentEntity entity,
-                                                               String orderStatus,
-                                                               Instant receivedAt) {
+    private static FulfillmentDtos.ShipmentResponse toResponse(ShipmentEntity entity, String orderStatus) {
         return new FulfillmentDtos.ShipmentResponse(
                 entity.getOrderNo(),
                 entity.getCarrier(),
                 entity.getTrackingNo(),
                 orderStatus,
                 toInstant(entity.getShippedAt()),
-                receivedAt);
+                toInstant(entity.getReceivedAt()));
     }
 
     private static Instant toInstant(LocalDateTime value) {

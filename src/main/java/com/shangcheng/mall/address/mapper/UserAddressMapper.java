@@ -13,6 +13,9 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface UserAddressMapper extends BaseMapper<UserAddressEntity> {
 
+    @Select("SELECT id FROM mall_user WHERE id = #{userId} FOR UPDATE")
+    Long lockAddressBookOwner(@Param("userId") long userId);
+
     @Select("SELECT * FROM user_address WHERE user_id = #{userId} ORDER BY default_flag DESC, id ASC")
     List<UserAddressEntity> findByUserId(@Param("userId") long userId);
 

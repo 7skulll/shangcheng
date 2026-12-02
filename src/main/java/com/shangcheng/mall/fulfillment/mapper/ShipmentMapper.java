@@ -21,6 +21,9 @@ public interface ShipmentMapper extends BaseMapper<ShipmentEntity> {
     @Select("SELECT * FROM shipment WHERE order_no = #{orderNo} FOR SHARE")
     ShipmentEntity findByOrderNoForShare(@Param("orderNo") String orderNo);
 
+    @Select("SELECT * FROM shipment WHERE order_no = #{orderNo} FOR UPDATE")
+    ShipmentEntity findByOrderNoForUpdate(@Param("orderNo") String orderNo);
+
     @Update("""
             UPDATE shipment
             SET received_at = #{now},

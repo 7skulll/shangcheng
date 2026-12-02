@@ -14,6 +14,7 @@ import com.shangcheng.mall.address.domain.AddressException;
 import com.shangcheng.mall.address.domain.UserAddressEntity;
 import com.shangcheng.mall.address.mapper.UserAddressMapper;
 import com.shangcheng.mall.address.web.AddressDtos;
+import com.shangcheng.mall.user.domain.UserAuthException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,9 +31,11 @@ public class AddressService implements AddressQueryService {
 
     @Transactional
     public AddressDtos.AddressResponse create(long userId, AddressDtos.SaveAddressRequest request) {
+        lockAddressBook(userId);
         LocalDateTime now = now();
-        boolean makeDefault = Boolean.TRUE.equals(request.isDefault()) || addressMapper.countByUser(userId) == 0;
-        if (makeDefault) {
+        boolean hasAddresses = addressMapper.countByUser(userId) > 0;
+        boolean makeDefault = Boolean.TRUE.equals(request.isDefault()) || !hasAddresses;
+        if (makeDefault && hasAddresses) {
             addressMapper.clearDefault(userId, now);
         }
         UserAddressEntity entity = new UserAddressEntity();
@@ -58,6 +61,7 @@ public class AddressService implements AddressQueryService {
     @Transactional
     public AddressDtos.AddressResponse update(long userId, long addressId,
                                               AddressDtos.SaveAddressRequest request) {
+        lockAddressBook(userId);
         UserAddressEntity entity = requireOwned(userId, addressId);
         LocalDateTime now = now();
         applyFields(entity, request);
@@ -78,6 +82,7 @@ public class AddressService implements AddressQueryService {
 
     @Transactional
     public void delete(long userId, long addressId) {
+        lockAddressBook(userId);
         UserAddressEntity entity = requireOwned(userId, addressId);
         LocalDateTime now = now();
         addressMapper.deleteById(addressId);
@@ -88,6 +93,7 @@ public class AddressService implements AddressQueryService {
 
     @Transactional
     public AddressDtos.AddressResponse setDefault(long userId, long addressId) {
+        lockAddressBook(userId);
         requireOwned(userId, addressId);
         LocalDateTime now = now();
         addressMapper.clearDefault(userId, now);
@@ -107,6 +113,13 @@ public class AddressService implements AddressQueryService {
                 entity.getReceiverName(),
                 entity.getReceiverPhone(),
                 composeAddress(entity)));
+    }
+
+    private void lockAddressBook(long userId) {
+        // Serialize writes for this user before reading any address, even when the book is empty.
+        if (addressMapper.lockAddressBookOwner(userId) == null) {
+            throw UserAuthException.unauthorized("Authentication required");
+        }
     }
 
     private UserAddressEntity requireOwned(long userId, long addressId) {

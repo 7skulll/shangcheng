@@ -115,6 +115,29 @@ class FulfillmentIntegrationTest {
     }
 
     @Test
+    void concurrentFirstAddressesKeepOneDefault() throws Exception {
+        String buyer = token("addr-race-" + UUID.randomUUID(), "BUYER");
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            List<Future<JsonNode>> requests = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                int addressNumber = i;
+                requests.add(pool.submit(() -> {
+                    start.await();
+                    return postJson("/api/v1/addresses", buyer, addressBody("收件人" + addressNumber, false), 201);
+                }));
+            }
+            start.countDown();
+            for (Future<JsonNode> request : requests) {
+                assertThat(request.get(15, TimeUnit.SECONDS).path("addressId").asLong()).isPositive();
+            }
+        }
+        JsonNode addresses = getJson("/api/v1/addresses", buyer, 200);
+        assertThat(addresses).hasSize(8);
+        assertThat(defaultCount(addresses)).isEqualTo(1);
+    }
+
+    @Test
     void shipmentRequiresAdminAndIsIdempotentPerWaybill() throws Exception {
         String runId = UUID.randomUUID().toString();
         String admin = token("ship-admin-" + runId, "ADMIN");
@@ -132,7 +155,8 @@ class FulfillmentIntegrationTest {
                 shipBody("SF", "SF1001"), 200);
         assertThat(shipped.path("orderNo").asText()).isEqualTo(orderNo);
         assertThat(shipped.path("orderStatus").asText()).isEqualTo("SHIPPED");
-        assertThat(shipped.path("shippedAt").isNull()).isFalse();
+        assertThat(shipped.path("shippedAt").asText()).isNotBlank();
+        assertThat(shipped.path("receivedAt").isNull()).isTrue();
         assertThat(shipmentCount(orderNo)).isEqualTo(1);
         assertThat(trackingNo(orderNo)).isEqualTo("SF1001");
 
@@ -140,6 +164,7 @@ class FulfillmentIntegrationTest {
                 shipBody("SF", "SF1001"), 200);
         assertThat(retried.path("shippedAt").asText())
                 .as("retry returns the original shipment").isEqualTo(shipped.path("shippedAt").asText());
+        assertThat(retried.path("receivedAt").isNull()).isTrue();
         assertThat(shipmentCount(orderNo)).isEqualTo(1);
         verify(fulfillmentPort, times(1)).markShipped(orderNo);
 
@@ -218,6 +243,41 @@ class FulfillmentIntegrationTest {
         assertThat(otherView.path("code").asText()).isEqualTo("SHIPMENT_FORBIDDEN");
         getJson("/api/v1/orders/" + orderNo + "/shipment", admin, 200);
         mvc.perform(get("/api/v1/orders/" + orderNo + "/shipment")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void concurrentReceiptRequestsReturnTheSamePersistedTimestamp() throws Exception {
+        String runId = UUID.randomUUID().toString();
+        String admin = token("receipt-race-admin-" + runId, "ADMIN");
+        String buyer = token("receipt-race-buyer-" + runId, "BUYER");
+        long buyerId = userId(buyer);
+        String orderNo = "SC006-RECEIPT-RACE-" + runId;
+        when(fulfillmentPort.markShipped(orderNo)).thenReturn(
+                new FulfillmentTransition(orderNo, "SHIPPED", FulfillmentOutcome.APPLIED, Instant.now()));
+        when(fulfillmentPort.confirmReceived(buyerId, orderNo)).thenAnswer(invocation -> {
+            Thread.sleep(100);
+            return new FulfillmentTransition(orderNo, "COMPLETED", FulfillmentOutcome.APPLIED, Instant.now());
+        });
+        postJson("/api/v1/admin/orders/" + orderNo + "/ship", admin, shipBody("SF", "SF9000"), 200);
+
+        String receiptPath = "/api/v1/orders/" + orderNo + "/confirm-receipt";
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+            List<Future<JsonNode>> requests = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                requests.add(pool.submit(() -> {
+                    start.await();
+                    return postJson(receiptPath, buyer, null, 200);
+                }));
+            }
+            start.countDown();
+            String received = requests.getFirst().get(15, TimeUnit.SECONDS).path("receivedAt").asText();
+            assertThat(received).isNotBlank();
+            for (Future<JsonNode> request : requests) {
+                assertThat(request.get(15, TimeUnit.SECONDS).path("receivedAt").asText()).isEqualTo(received);
+            }
+        }
+        assertThat(receivedAt(orderNo)).isNotNull();
     }
 
     @Test
