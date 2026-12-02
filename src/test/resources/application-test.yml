@@ -1,26 +1,23 @@
 spring:
   datasource:
-    url: ${MALL_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/mall_sc003_test}
+    url: ${MALL_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/mall_sc004_test}
     username: ${MALL_DB_USERNAME:mall}
-    password: ${MALL_DB_PASSWORD:mall_dev_only}
+    password: ${MALL_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 32
   data:
     redis:
       host: ${MALL_REDIS_HOST:127.0.0.1}
       port: ${MALL_REDIS_PORT:6379}
-      connect-timeout: 2s
-      timeout: 2s
 
 mall:
   catalog:
-    cache-key-prefix: "mall:test:sc003:catalog:product:"
-    cache-ttl: PT5M
+    cache-key-prefix: "mall:test:sc004:catalog:product:"
   cart:
-    key-prefix: "mall:test:sc003:cart:"
+    key-prefix: "mall:test:sc004:cart:"
   rocketmq:
     endpoint: ${MALL_ROCKETMQ_ENDPOINT:127.0.0.1:18081}
   messaging:
-    order-expiry-topic: mall_order_expiry_delay
-    order-expiry-consumer-group: mall_order_expiry_delay_group
     relay-enabled: false
     consumer-enabled: false
     scan-enabled: false

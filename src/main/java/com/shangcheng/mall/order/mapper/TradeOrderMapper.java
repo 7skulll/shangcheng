@@ -1,0 +1,69 @@
+package com.shangcheng.mall.order.mapper;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.shangcheng.mall.order.domain.TradeOrderEntity;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
+
+    @Select("SELECT * FROM trade_order WHERE order_no = #{orderNo}")
+    TradeOrderEntity findByOrderNo(@Param("orderNo") String orderNo);
+
+    @Select("SELECT * FROM trade_order WHERE user_id = #{userId} AND idempotency_key = #{idempotencyKey}")
+    TradeOrderEntity findByUserIdAndIdempotencyKey(@Param("userId") long userId,
+                                                   @Param("idempotencyKey") String idempotencyKey);
+
+    @Update("""
+            UPDATE trade_order
+            SET status = 'PAID',
+                paid_at = #{now},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND user_id = #{userId}
+              AND status = 'PENDING_PAYMENT'
+              AND expire_at > #{now}
+            """)
+    int markPaidIfPendingAndNotExpired(@Param("orderNo") String orderNo,
+                                       @Param("userId") long userId,
+                                       @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
+            SET status = 'CLOSED',
+                closed_at = #{now},
+                close_reason = #{closeReason},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND status = 'PENDING_PAYMENT'
+              AND expire_at <= #{now}
+            """)
+    int markClosedIfPendingAndExpired(@Param("orderNo") String orderNo,
+                                      @Param("closeReason") String closeReason,
+                                      @Param("now") LocalDateTime now);
+
+    @Select("""
+            <script>
+            SELECT order_no, expire_at
+            FROM trade_order
+            WHERE status = 'PENDING_PAYMENT'
+              AND expire_at &lt;= #{asOf}
+              <if test="afterExpireAt != null and afterOrderNo != null">
+                AND (expire_at &gt; #{afterExpireAt}
+                     OR (expire_at = #{afterExpireAt} AND order_no &gt; #{afterOrderNo}))
+              </if>
+            ORDER BY expire_at ASC, order_no ASC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<TradeOrderEntity> findExpiredPendingOrders(@Param("asOf") LocalDateTime asOf,
+                                                    @Param("afterExpireAt") LocalDateTime afterExpireAt,
+                                                    @Param("afterOrderNo") String afterOrderNo,
+                                                    @Param("limit") int limit);
+}
