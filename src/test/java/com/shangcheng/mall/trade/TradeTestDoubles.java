@@ -133,6 +133,11 @@ public class TradeTestDoubles {
 
         private final Map<Long, List<CartCheckoutItem>> selectedByUser = new ConcurrentHashMap<>();
         private final List<ClearedCall> clearedCalls = new CopyOnWriteArrayList<>();
+        private final AtomicReference<Runnable> beforeNextRead = new AtomicReference<>();
+
+        public void beforeNextRead(Runnable action) {
+            beforeNextRead.set(action);
+        }
 
         public void setSelectedItems(long userId, List<CartCheckoutItem> items) {
             selectedByUser.put(userId, new CopyOnWriteArrayList<>(items));
@@ -145,10 +150,15 @@ public class TradeTestDoubles {
         public void reset() {
             selectedByUser.clear();
             clearedCalls.clear();
+            beforeNextRead.set(null);
         }
 
         @Override
         public List<CartCheckoutItem> getSelectedItems(long userId) {
+            Runnable action = beforeNextRead.getAndSet(null);
+            if (action != null) {
+                action.run();
+            }
             return selectedByUser.getOrDefault(userId, Collections.emptyList());
         }
 

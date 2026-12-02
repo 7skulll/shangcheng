@@ -74,20 +74,20 @@ public class OrderApplicationService {
             return resolveIdempotentOrder(existing, requestHash);
         }
 
-        verifyCartSelection(userId, sortedItems);
-
-        List<Long> skuIds = sortedItems.stream().map(CartCheckoutItem::skuId).toList();
-        Map<Long, SkuCheckoutSnapshot> snapshots = catalogSkuReader.getSkuSnapshots(skuIds);
-        verifyCatalogSnapshots(skuIds, snapshots);
-
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        Instant expireAt = now.plus(tradeProperties.getOrderTimeout());
-
         OrderTxService.CreatedOrderRecord created;
         try {
+            verifyCartSelection(userId, sortedItems);
+
+            List<Long> skuIds = sortedItems.stream().map(CartCheckoutItem::skuId).toList();
+            Map<Long, SkuCheckoutSnapshot> snapshots = catalogSkuReader.getSkuSnapshots(skuIds);
+            verifyCatalogSnapshots(skuIds, snapshots);
+
+            Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+            Instant expireAt = now.plus(tradeProperties.getOrderTimeout());
             created = orderTxService.createOrder(
                     userId, idempotencyKey, requestHash, sortedItems, snapshots, now, expireAt);
-        } catch (DuplicateKeyException e) {
+        } catch (TradeException | DuplicateKeyException e) {
+            // Another request can commit and clear the cart between our first lookup and validation.
             TradeOrderEntity raced = orderMapper.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
             if (raced != null) {
                 return resolveIdempotentOrder(raced, requestHash);

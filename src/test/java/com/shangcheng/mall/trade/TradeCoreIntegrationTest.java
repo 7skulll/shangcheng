@@ -287,6 +287,25 @@ class TradeCoreIntegrationTest {
     }
 
     @Test
+    void overlappingRetryReturnsOrderWhenWinnerClearsCartBeforeRead() {
+        long userId = 101L;
+        long skuId = 2001L;
+        String idempotencyKey = "idem-overlap";
+        List<CartCheckoutItem> items = List.of(new CartCheckoutItem(skuId, 1, 5L));
+        catalogReader.put(new SkuCheckoutSnapshot(skuId, "Desk Lamp", "Warm", true, 9900L));
+        inventoryService.initializeInventory(skuId, 10);
+        cartPort.setSelectedItems(userId, items);
+
+        cartPort.beforeNextRead(() -> orderService.createOrder(userId, idempotencyKey, items));
+        OrderResponse retry = orderService.createOrder(userId, idempotencyKey, items);
+
+        assertEquals(1, countRows("trade_order", "user_id = ?", userId));
+        assertEquals(1, countRows("inventory_ledger", "biz_no = ? AND action_type = 'RESERVE'", retry.orderNo()));
+        assertEquals(1, outboxPort.getSaved().size());
+        assertEquals(retry.orderNo(), outboxPort.getSaved().getFirst().orderNo());
+    }
+
+    @Test
     void multiSkuPartialShortageRollsBackEntireOrder() throws Exception {
         catalogReader.put(new SkuCheckoutSnapshot(3001L, "Item A", "Std", true, 1000L));
         catalogReader.put(new SkuCheckoutSnapshot(3002L, "Item B", "Std", true, 2000L));
