@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: ${MALL_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/mall_sc002_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${MALL_DB_USERNAME:mall}
+    password: ${MALL_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 32
+  data:
+    redis:
+      host: ${MALL_REDIS_HOST:127.0.0.1}
+      port: ${MALL_REDIS_PORT:6379}
+  flyway:
+    enabled: true
+
+mall:
+  rocketmq:
+    endpoint: ${MALL_ROCKETMQ_ENDPOINT:127.0.0.1:18081}
+  trade:
+    order-timeout: PT15M
