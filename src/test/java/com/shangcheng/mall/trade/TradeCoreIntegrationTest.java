@@ -114,17 +114,8 @@ class TradeCoreIntegrationTest {
         catalogReader.put(new SkuCheckoutSnapshot(1001L, "Mechanical Keyboard", "87-Key Red", true, 29900L));
         catalogReader.put(new SkuCheckoutSnapshot(1002L, "Wireless Mouse", "Black", true, 14900L));
 
-        mockMvc.perform(post("/api/v1/dev/inventory/1001/init")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"availableQty\": 10}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.availableQty").value(10))
-                .andExpect(jsonPath("$.reservedQty").value(0));
-
-        mockMvc.perform(post("/api/v1/dev/inventory/1002/init")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"availableQty\": 5}"))
-                .andExpect(status().isOk());
+        inventoryService.initializeInventory(1001L, 10);
+        inventoryService.initializeInventory(1002L, 5);
 
         cartPort.setSelectedItems(101L, List.of(
                 new CartCheckoutItem(1001L, 2, 1L),

@@ -10,7 +10,7 @@
 cp -n .env.example .env
 docker compose up -d
 docker compose ps -a
-./mvnw verify
+./mvnw -DskipTests package
 ```
 
 等待 MySQL、Redis、NameServer、Broker 与 Proxy 显示 `healthy`，并确认 `rocketmq-init` 以状态码 0 退出。使用 `.env` 为 Compose 提供开发数据库凭据。样例值仅适用于本机开发。
@@ -32,7 +32,7 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 
 ### 在 Compose 容器运行应用
 
-先停止占用 8080 端口的宿主机应用。修改代码后重新执行 `./mvnw verify` 生成 JAR。
+先停止占用 8080 端口的宿主机应用。修改代码后重新执行 `./mvnw -DskipTests package` 生成 JAR。
 
 ```sh
 docker compose --profile app up -d --build app
@@ -52,9 +52,37 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 
 RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端口，两种网络中的客户端都能收到可访问的路由。若需修改宿主机发布端口，在 `.env` 设置 `MALL_ROCKETMQ_HOST_PORT`，并为宿主机应用及探针设置相应的 `MALL_ROCKETMQ_ENDPOINT`。
 
+## 开发环境交易链路
+
+在 `dev` 环境通过 `POST /api/v1/dev/auth/token` 提供 `username` 和 `role`，分别获取 `ADMIN` 和 `BUYER` 的测试令牌。受保护的接口使用 `Authorization: Bearer <token>`。
+
+| 身份 | 操作 |
+| --- | --- |
+| 管理员 | `POST /api/v1/admin/products` 创建商品，`POST /api/v1/admin/products/{productId}/publish` 上架。 |
+| 管理员 | `POST /api/v1/dev/inventory/{skuId}/init`，请求体为 `{"availableQty":10}`。 |
+| 买家 | `POST /api/v1/cart/items` 加购，保存响应中的 `version`。 |
+| 买家 | `POST /api/v1/orders`，请求体包含 `skuId`、`quantity` 和 `cartVersion`，请求头提供 `Idempotency-Key`。 |
+| 买家 | `POST /api/v1/dev/orders/{orderNo}/mock-pay` 模拟支付，或等待超时关单后通过 `GET /api/v1/orders/{orderNo}` 查询。 |
+
+下单请求格式见[首批结算契约](docs/contracts/checkout-v1.md)。默认待支付时长为 15 分钟，可在本机给启动命令追加 `--mall.trade.order-timeout=PT10S` 缩短。关单由 RocketMQ 延时消息触发，定时扫描负责补偿。
+
+## 集成测试
+
+集成测试会写入和清理交易数据。使用独立的开发中间件和测试数据库，先为测试账号创建并授权测试库，再加载 `.env`。
+
+```sh
+set -a
+. ./.env
+set +a
+MALL_TEST_DB_URL=jdbc:mysql://127.0.0.1:3306/mall_sc004_test \
+MALL_ROCKETMQ_PROBE=true ./mvnw -B clean verify
+```
+
+测试环境可用 `MALL_REDIS_PORT` 和 `MALL_ROCKETMQ_ENDPOINT` 指定 Redis 与 RocketMQ 端点。真实 Broker 重启测试需要额外设置 `MALL_BROKER_OUTAGE_TEST=true`，并通过 `MALL_TEST_BROKER_CONTAINER` 指向隔离环境的 Broker 容器。
+
 ## RocketMQ 收发探针
 
-`rocketmq-init` 在 Broker 和 Proxy 就绪后自动建立两个 Topic 和各自的订阅组。`mall_probe_normal` 类型为 `NORMAL`，`mall_probe_delay` 类型为 `DELAY`。如需重新执行初始化，可运行 `docker compose run --rm rocketmq-init`。
+`rocketmq-init` 在 Broker 和 Proxy 就绪后自动建立探针及关单 Topic 和各自的订阅组。`mall_probe_normal` 类型为 `NORMAL`，`mall_probe_delay` 和 `mall_order_expiry_delay` 类型为 `DELAY`。如需重新执行初始化，可运行 `docker compose run --rm rocketmq-init`。
 
 从宿主机运行以下探针。它发送并接收一条普通消息和一条延时消息，随后确认消费。延时探针校验消息在约定时间到达后被接收。
 

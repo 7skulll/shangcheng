@@ -2,6 +2,8 @@ package com.shangcheng.mall.inventory.web;
 
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.InventorySnapshot;
+import com.shangcheng.mall.user.api.AuthContext;
+import com.shangcheng.mall.user.api.UserRole;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -19,13 +21,17 @@ public class DevInventoryController {
 
     private final InventoryApplicationService inventoryService;
 
-    public DevInventoryController(InventoryApplicationService inventoryService) {
+    private final AuthContext authContext;
+
+    public DevInventoryController(InventoryApplicationService inventoryService, AuthContext authContext) {
         this.inventoryService = inventoryService;
+        this.authContext = authContext;
     }
 
     @PostMapping("/{skuId}/init")
     public InventorySnapshot initInventory(@PathVariable long skuId,
                                            @Valid @RequestBody InitInventoryRequest request) {
+        authContext.requireRole(UserRole.ADMIN);
         return inventoryService.initializeInventory(skuId, request.availableQty());
     }
 

@@ -16,16 +16,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.shangcheng.mall.messaging.api.ExpiredOrderSummary;
 import com.shangcheng.mall.messaging.api.OrderCloseActionResult;
+import com.shangcheng.mall.messaging.api.OrderExpiryEvent;
 import com.shangcheng.mall.messaging.api.OrderExpiryGateway;
 import com.shangcheng.mall.messaging.api.OutboxCommand;
 import com.shangcheng.mall.messaging.api.OutboxService;
-import com.shangcheng.mall.messaging.config.MessagingConfiguration;
 import com.shangcheng.mall.messaging.config.MessagingProperties;
 import com.shangcheng.mall.messaging.domain.OutboxEventEntity;
 import com.shangcheng.mall.messaging.domain.OutboxStatus;
 import com.shangcheng.mall.messaging.mapper.MqConsumedEventMapper;
 import com.shangcheng.mall.messaging.mapper.OutboxEventMapper;
 import com.shangcheng.mall.messaging.service.OrderExpiryConsumer;
+import com.shangcheng.mall.messaging.service.OrderExpiryEventProcessor;
 import com.shangcheng.mall.messaging.service.OrderExpiryMessageSender;
 import com.shangcheng.mall.messaging.service.OrderExpiryScanService;
 import com.shangcheng.mall.messaging.service.OutboxRelayService;
@@ -63,11 +64,13 @@ class MessagingIntegrationTest {
         private final Map<String, AtomicInteger> closeCounts = new ConcurrentHashMap<>();
         private final Map<String, Instant> closeTimestamps = new ConcurrentHashMap<>();
         private final List<ExpiredOrderSummary> expiredOrders = new ArrayList<>();
+        private OrderCloseActionResult closeResult = OrderCloseActionResult.CLOSED;
 
         void reset() {
             closeCounts.clear();
             closeTimestamps.clear();
             expiredOrders.clear();
+            closeResult = OrderCloseActionResult.CLOSED;
         }
 
         void seedExpiredOrders(List<ExpiredOrderSummary> orders) {
@@ -90,7 +93,7 @@ class MessagingIntegrationTest {
         public OrderCloseActionResult closeExpiredOrder(String orderNo, Instant now) {
             closeCounts.computeIfAbsent(orderNo, k -> new AtomicInteger()).incrementAndGet();
             closeTimestamps.putIfAbsent(orderNo, now);
-            return OrderCloseActionResult.CLOSED;
+            return closeResult;
         }
 
         @Override
@@ -127,6 +130,9 @@ class MessagingIntegrationTest {
     private OrderExpiryConsumer orderExpiryConsumer;
 
     @Autowired
+    private OrderExpiryEventProcessor eventProcessor;
+
+    @Autowired
     private OrderExpiryScanService orderExpiryScanService;
 
     @Autowired
@@ -144,10 +150,20 @@ class MessagingIntegrationTest {
     }
 
     @Test
-    void missingTradeGatewayRejectsCloseSoConsumerDoesNotAcknowledge() {
-        OrderExpiryGateway fallback = new MessagingConfiguration().fallbackOrderExpiryGateway();
-        assertThatThrownBy(() -> fallback.closeExpiredOrder("ORD-NO-GATEWAY", Instant.now()))
+    void earlyDeliveryRollsBackConsumptionSoTheSameEventCanBeRetried() {
+        String group = messagingProperties.getOrderExpiryConsumerGroup();
+        Instant now = Instant.now();
+        OrderExpiryEvent event = new OrderExpiryEvent(
+                "evt-early-" + UUID.randomUUID(), "ORD-EARLY", now, now.plusSeconds(10));
+        gateway.closeResult = OrderCloseActionResult.NOT_EXPIRED;
+
+        assertThatThrownBy(() -> eventProcessor.handleEvent(group, event))
                 .isInstanceOf(IllegalStateException.class);
+        assertThat(consumedEventMapper.countByGroupAndEventId(group, event.eventId())).isZero();
+
+        gateway.closeResult = OrderCloseActionResult.CLOSED;
+        assertThat(eventProcessor.handleEvent(group, event).closeResult()).isEqualTo(OrderCloseActionResult.CLOSED);
+        assertThat(consumedEventMapper.countByGroupAndEventId(group, event.eventId())).isEqualTo(1);
     }
 
     @Test

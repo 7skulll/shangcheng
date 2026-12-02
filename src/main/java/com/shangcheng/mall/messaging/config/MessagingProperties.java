@@ -9,9 +9,9 @@ public class MessagingProperties {
 
     private String orderExpiryTopic = "mall_order_expiry_delay";
     private String orderExpiryConsumerGroup = "mall_order_expiry_delay_group";
-    private boolean relayEnabled = true;
+    private volatile boolean relayEnabled = true;
     private boolean consumerEnabled = true;
-    private boolean scanEnabled = true;
+    private volatile boolean scanEnabled = true;
     private int relayBatchSize = 50;
     private Duration relayInitialBackoff = Duration.ofSeconds(2);
     private Duration relayMaxBackoff = Duration.ofSeconds(60);

@@ -45,6 +45,9 @@ public class OrderExpiryEventProcessor {
             return new ConsumptionOutcome(ConsumptionStatus.DUPLICATE_IGNORED, null);
         }
         OrderCloseActionResult result = orderExpiryGateway.closeExpiredOrder(event.orderNo(), now);
+        if (result == OrderCloseActionResult.NOT_EXPIRED) {
+            throw new IllegalStateException("Received expiry event before order expired: " + event.orderNo());
+        }
         return new ConsumptionOutcome(ConsumptionStatus.PROCESSED, result);
     }
 }
