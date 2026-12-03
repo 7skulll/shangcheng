@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -237,17 +238,26 @@ class RateLimitAndLockIntegrationTest {
 
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b1.token())
-                        .header("X-Forwarded-For", "10.1.0.1"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.1");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b2.token())
-                        .header("X-Forwarded-For", "10.1.0.2"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.2");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
 
         // 3rd request on campA hits resource limit (2) -> 429 and remainingCount stays 3
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b3.token())
-                        .header("X-Forwarded-For", "10.1.0.3"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.3");
+                            return request;
+                        }))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
@@ -257,7 +267,10 @@ class RateLimitAndLockIntegrationTest {
         // Different campaign resource (campB) is unaffected
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campB)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b3.token())
-                        .header("X-Forwarded-For", "10.1.0.3"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.3");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
     }
 
@@ -452,6 +465,146 @@ class RateLimitAndLockIntegrationTest {
         }
     }
 
+    @Test
+    void orderResourceQuotaUsesServerResourceAcrossRequests() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc012_res_admin_" + suffix, "ADMIN");
+        TokenInfo first = issueToken("sc012_res_first_" + suffix, "BUYER");
+        TokenInfo second = issueToken("sc012_res_second_" + suffix, "BUYER");
+        long skuId = createPublishedSku(admin.token(), suffix, 1000L);
+        inventoryService.initializeInventory(skuId, 3);
+        var orderRule = governanceProperties.getRateLimit().getOrderCreate();
+        orderRule.setWindow(Duration.ofSeconds(30));
+        orderRule.setUserLimit(0);
+        orderRule.setIpLimit(0);
+        orderRule.setResourceLimit(1);
+
+        placeOrder(first, skuId, "192.0.2.11", "checkout-a", "resource-first-" + suffix)
+                .andExpect(status().isOk());
+        placeOrder(second, skuId, "192.0.2.12", "checkout-b", "resource-second-" + suffix)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.dimension").value("resource"));
+        assertThat(inventoryService.getInventory(skuId).orElseThrow().availableQty()).isEqualTo(2);
+    }
+
+    @Test
+    void directRequestsShareIpQuotaRegardlessOfUntrustedForwardingHeaders() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc012_ip_admin_" + suffix, "ADMIN");
+        TokenInfo first = issueToken("sc012_ip_first_" + suffix, "BUYER");
+        TokenInfo second = issueToken("sc012_ip_second_" + suffix, "BUYER");
+        long campaign = createCampaign(admin.token(), "Ip-" + suffix, 3);
+        var couponRule = governanceProperties.getRateLimit().getCouponClaim();
+        couponRule.setWindow(Duration.ofSeconds(30));
+        couponRule.setUserLimit(0);
+        couponRule.setIpLimit(1);
+        couponRule.setResourceLimit(0);
+
+        mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campaign)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + first.token())
+                        .header("X-Forwarded-For", "192.0.2.11"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campaign)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + second.token())
+                        .header("X-Forwarded-For", "192.0.2.12"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.dimension").value("ip"));
+        assertThat(campaignMapper.selectById(campaign).getRemainingCount()).isEqualTo(2);
+    }
+
+    @Test
+    void equivalentCampaignIdsShareOneResourceQuota() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc012_id_admin_" + suffix, "ADMIN");
+        TokenInfo first = issueToken("sc012_id_first_" + suffix, "BUYER");
+        TokenInfo second = issueToken("sc012_id_second_" + suffix, "BUYER");
+        long campaign = createCampaign(admin.token(), "Id-" + suffix, 3);
+        var couponRule = governanceProperties.getRateLimit().getCouponClaim();
+        couponRule.setWindow(Duration.ofSeconds(30));
+        couponRule.setUserLimit(0);
+        couponRule.setIpLimit(0);
+        couponRule.setResourceLimit(1);
+
+        mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campaign)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + first.token()))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", "0" + campaign)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + second.token()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.dimension").value("resource"));
+        assertThat(campaignMapper.selectById(campaign).getRemainingCount()).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentOrderRetryAfterRealLeaseExpiryReservesInventoryOnce() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc012_exp_admin_" + suffix, "ADMIN");
+        TokenInfo buyer = issueToken("sc012_exp_buyer_" + suffix, "BUYER");
+        long skuId = createPublishedSku(admin.token(), suffix, 1000L);
+        inventoryService.initializeInventory(skuId, 1);
+        long version = redisCartService.addItem(buyer.userId(), skuId, 1).version();
+        governanceProperties.getLock().setOrderCreateEnabled(true);
+        governanceProperties.getLock().setWaitTime(Duration.ofSeconds(3));
+        governanceProperties.getLock().setLeaseTime(Duration.ofMillis(300));
+
+        CountDownLatch firstAcquired = new CountDownLatch(1);
+        CountDownLatch continueFirst = new CountDownLatch(1);
+        AtomicInteger acquisitions = new AtomicInteger();
+        List<Boolean> heldOnRelease = Collections.synchronizedList(new ArrayList<>());
+        lockExecutor.setLifecycleListener(new LockLifecycleListener() {
+            @Override
+            public void onLockAcquired(String lockKey) {
+                if (acquisitions.incrementAndGet() != 1) {
+                    return;
+                }
+                firstAcquired.countDown();
+                try {
+                    assertThat(continueFirst.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(ex);
+                }
+            }
+
+            @Override
+            public void onLockReleased(String lockKey, boolean heldAtRelease) {
+                heldOnRelease.add(heldAtRelease);
+            }
+        });
+
+        Callable<MvcResult> createOrder = () -> mockMvc.perform(post("/api/v1/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
+                        .header("Idempotency-Key", "lease-" + suffix)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"items":[{"skuId":%d,"quantity":1,"cartVersion":%d}]}
+                                """.formatted(skuId, version)))
+                .andExpect(status().isOk()).andReturn();
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            try {
+                var first = pool.submit(createOrder);
+                assertThat(firstAcquired.await(5, TimeUnit.SECONDS)).isTrue();
+                var second = pool.submit(createOrder).get(6, TimeUnit.SECONDS);
+                assertThat(first.isDone()).isFalse();
+                continueFirst.countDown();
+                var original = first.get(6, TimeUnit.SECONDS);
+                String originalOrder = objectMapper.readTree(original.getResponse().getContentAsString())
+                        .path("orderNo").asText();
+                String retriedOrder = objectMapper.readTree(second.getResponse().getContentAsString())
+                        .path("orderNo").asText();
+                assertThat(originalOrder).isNotBlank().isEqualTo(retriedOrder);
+                assertThat(acquisitions).hasValue(2);
+                assertThat(heldOnRelease).contains(false);
+                var inventory = inventoryService.getInventory(skuId).orElseThrow();
+                assertThat(inventory.availableQty()).isZero();
+                assertThat(inventory.reservedQty()).isEqualTo(1);
+            } finally {
+                continueFirst.countDown();
+            }
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions placeOrder(
             TokenInfo buyer, long skuId, String ip, String resource, String idemKey) throws Exception {
         redisCartService.clearCart(buyer.userId());
@@ -459,7 +612,10 @@ class RateLimitAndLockIntegrationTest {
         return mockMvc.perform(post("/api/v1/orders")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
                 .header("Idempotency-Key", idemKey)
-                .header("X-Forwarded-For", ip)
+                .with(request -> {
+                    request.setRemoteAddr(ip);
+                    return request;
+                })
                 .header("X-RateLimit-Resource", resource)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""

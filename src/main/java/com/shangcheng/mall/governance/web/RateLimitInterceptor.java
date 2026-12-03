@@ -2,8 +2,7 @@ package com.shangcheng.mall.governance.web;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Map;
 
 import com.shangcheng.mall.governance.config.GovernanceProperties;
 import com.shangcheng.mall.governance.domain.RateLimitExceededException;
@@ -15,12 +14,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
+import org.springframework.util.NumberUtils;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {
 
-    private static final Pattern COUPON_CLAIM_PATH = Pattern.compile("^/api/v1/coupons/campaigns/([^/]+)/claim$");
+    private static final String COUPON_CLAIM_PATH = "/api/v1/coupons/campaigns/{campaignId}/claim";
     private static final String ORDERS_PATH = "/api/v1/orders";
 
     private final GovernanceProperties properties;
@@ -44,21 +45,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        String uri = request.getRequestURI();
-        if (ORDERS_PATH.equals(uri)) {
-            String resource = request.getHeader("X-RateLimit-Resource");
-            if (resource == null || resource.isBlank()) {
-                resource = "orders";
-            }
-            enforce("order-create", resource.trim(), properties.getRateLimit().getOrderCreate(), request);
-            return true;
-        }
-
-        Matcher claimMatcher = COUPON_CLAIM_PATH.matcher(uri);
-        if (claimMatcher.matches()) {
-            String campaignId = claimMatcher.group(1);
-            enforce("coupon-claim", "campaign:" + campaignId, properties.getRateLimit().getCouponClaim(), request);
-            return true;
+        Object matchedPath = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (ORDERS_PATH.equals(matchedPath)) {
+            enforce("order-create", "orders", properties.getRateLimit().getOrderCreate(), request);
+        } else if (COUPON_CLAIM_PATH.equals(matchedPath)) {
+            enforce("coupon-claim", campaignResource(request), properties.getRateLimit().getCouponClaim(), request);
         }
 
         return true;
@@ -69,7 +60,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                          GovernanceProperties.EndpointRule rule,
                          HttpServletRequest request) {
         String prefix = properties.getRateLimit().getKeyPrefix() + endpointName + ":";
-        String userId = resolveUserKey(request);
+        String userId = authContext.currentUser().map(user -> Long.toString(user.userId())).orElse("anon");
         String clientIp = resolveClientIp(request);
 
         List<RateLimitDimension> dimensions = new ArrayList<>(3);
@@ -79,7 +70,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         if (rule.getIpLimit() > 0) {
             dimensions.add(new RateLimitDimension("ip", prefix + "ip:" + clientIp, rule.getIpLimit()));
         }
-        if (rule.getResourceLimit() > 0) {
+        if (resourceKey != null && rule.getResourceLimit() > 0) {
             dimensions.add(new RateLimitDimension("resource", prefix + "res:" + resourceKey, rule.getResourceLimit()));
         }
 
@@ -89,25 +80,22 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         }
     }
 
-    private String resolveUserKey(HttpServletRequest request) {
-        return authContext.currentUser()
-                .map(u -> String.valueOf(u.userId()))
-                .orElseGet(() -> {
-                    String testHeader = request.getHeader("X-Test-User-Id");
-                    return (testHeader != null && !testHeader.isBlank()) ? testHeader.trim() : "anon";
-                });
+    private static String campaignResource(HttpServletRequest request) {
+        Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        if (variables instanceof Map<?, ?> pathVariables
+                && pathVariables.get("campaignId") instanceof String campaignId) {
+            try {
+                // Match Spring MVC's conversion of the controller's long campaignId.
+                return "campaign:" + NumberUtils.parseNumber(campaignId, Long.class);
+            } catch (NumberFormatException ex) {
+                // Leave the invalid path variable to MVC's argument error handling.
+                return null;
+            }
+        }
+        return null;
     }
 
     private static String resolveClientIp(HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
-        if (xff != null && !xff.isBlank()) {
-            int comma = xff.indexOf(',');
-            return (comma > 0 ? xff.substring(0, comma) : xff).trim();
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
-        }
         String remote = request.getRemoteAddr();
         return (remote == null || remote.isBlank()) ? "unknown" : remote;
     }

@@ -12,6 +12,9 @@ spring:
       connect-timeout: 2s
       timeout: 2s
 
+server:
+  forward-headers-strategy: none
+
 management:
   endpoints:
     web:
