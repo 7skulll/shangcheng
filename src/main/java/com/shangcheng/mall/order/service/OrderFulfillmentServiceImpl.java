@@ -15,6 +15,8 @@ import com.shangcheng.mall.order.domain.RefundStatus;
 import com.shangcheng.mall.order.domain.TradeException;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
+import com.shangcheng.mall.order.port.OrderCompletedOutboxCommand;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,10 +24,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderFulfillmentServiceImpl implements OrderFulfillmentService {
 
     private final TradeOrderMapper orderMapper;
+    private final OrderOutboxPort outboxPort;
     private final Clock clock;
 
-    public OrderFulfillmentServiceImpl(TradeOrderMapper orderMapper, Clock clock) {
+    public OrderFulfillmentServiceImpl(TradeOrderMapper orderMapper,
+                                       OrderOutboxPort outboxPort,
+                                       Clock clock) {
         this.orderMapper = orderMapper;
+        this.outboxPort = outboxPort;
         this.clock = clock;
     }
 
@@ -79,6 +85,14 @@ public class OrderFulfillmentServiceImpl implements OrderFulfillmentService {
 
         int updated = orderMapper.markCompletedIfShipped(orderNo, userId, nowUtc);
         if (updated == 1) {
+            TradeOrderEntity completedOrder = orderMapper.findByOrderNo(orderNo);
+            outboxPort.saveOrderCompleted(new OrderCompletedOutboxCommand(
+                    "order-completed-" + orderNo,
+                    orderNo,
+                    completedOrder.getUserId(),
+                    completedOrder.getPayAmount(),
+                    now,
+                    now));
             return new OrderFulfillmentResult(orderNo, OrderStatus.COMPLETED, OrderFulfillmentOutcome.COMPLETED, now);
         }
 

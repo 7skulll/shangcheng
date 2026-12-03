@@ -9,6 +9,9 @@ public class MessagingProperties {
 
     private String orderExpiryTopic = "mall_order_expiry_delay";
     private String orderExpiryConsumerGroup = "mall_order_expiry_delay_group";
+    private String tradeEventsTopic = "mall_trade_events";
+    private String pointsConsumerGroup = "mall_points_group";
+    private String notificationConsumerGroup = "mall_notification_group";
     private volatile boolean relayEnabled = true;
     private boolean consumerEnabled = true;
     private volatile boolean scanEnabled = true;
@@ -21,6 +24,9 @@ public class MessagingProperties {
     private Duration consumerAwaitDuration = Duration.ofSeconds(5);
     private Duration consumerInvisibleDuration = Duration.ofSeconds(30);
     private Duration rocketmqRequestTimeout = Duration.ofSeconds(5);
+    private volatile int tradeConsumerBatchSize = 16;
+    private volatile double tradeConsumerRateLimitPerSecond = 20.0;
+    private volatile int tradeConsumerMaxRetries = 3;
 
     public String getOrderExpiryTopic() {
         return orderExpiryTopic;
@@ -132,5 +138,53 @@ public class MessagingProperties {
 
     public void setRocketmqRequestTimeout(Duration rocketmqRequestTimeout) {
         this.rocketmqRequestTimeout = rocketmqRequestTimeout;
+    }
+
+    public String getTradeEventsTopic() {
+        return tradeEventsTopic;
+    }
+
+    public void setTradeEventsTopic(String tradeEventsTopic) {
+        this.tradeEventsTopic = tradeEventsTopic;
+    }
+
+    public String getPointsConsumerGroup() {
+        return pointsConsumerGroup;
+    }
+
+    public void setPointsConsumerGroup(String pointsConsumerGroup) {
+        this.pointsConsumerGroup = pointsConsumerGroup;
+    }
+
+    public String getNotificationConsumerGroup() {
+        return notificationConsumerGroup;
+    }
+
+    public void setNotificationConsumerGroup(String notificationConsumerGroup) {
+        this.notificationConsumerGroup = notificationConsumerGroup;
+    }
+
+    public int getTradeConsumerBatchSize() {
+        return tradeConsumerBatchSize;
+    }
+
+    public void setTradeConsumerBatchSize(int tradeConsumerBatchSize) {
+        this.tradeConsumerBatchSize = tradeConsumerBatchSize;
+    }
+
+    public double getTradeConsumerRateLimitPerSecond() {
+        return tradeConsumerRateLimitPerSecond;
+    }
+
+    public void setTradeConsumerRateLimitPerSecond(double tradeConsumerRateLimitPerSecond) {
+        this.tradeConsumerRateLimitPerSecond = tradeConsumerRateLimitPerSecond;
+    }
+
+    public int getTradeConsumerMaxRetries() {
+        return tradeConsumerMaxRetries;
+    }
+
+    public void setTradeConsumerMaxRetries(int tradeConsumerMaxRetries) {
+        this.tradeConsumerMaxRetries = tradeConsumerMaxRetries;
     }
 }

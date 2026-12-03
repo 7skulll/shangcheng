@@ -7,10 +7,13 @@ import java.time.temporal.ChronoUnit;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shangcheng.mall.messaging.api.BusinessOutboxCommand;
 import com.shangcheng.mall.messaging.api.OrderExpiryEvent;
 import com.shangcheng.mall.messaging.api.OutboxCommand;
 import com.shangcheng.mall.messaging.api.OutboxService;
+import com.shangcheng.mall.messaging.config.MessagingProperties;
 import com.shangcheng.mall.messaging.domain.OutboxEventEntity;
+import com.shangcheng.mall.messaging.domain.OutboxMessageType;
 import com.shangcheng.mall.messaging.domain.OutboxStatus;
 import com.shangcheng.mall.messaging.mapper.OutboxEventMapper;
 import org.springframework.stereotype.Service;
@@ -22,10 +25,14 @@ public class OutboxServiceImpl implements OutboxService {
 
     private final OutboxEventMapper outboxEventMapper;
     private final ObjectMapper objectMapper;
+    private final MessagingProperties properties;
 
-    public OutboxServiceImpl(OutboxEventMapper outboxEventMapper, ObjectMapper objectMapper) {
+    public OutboxServiceImpl(OutboxEventMapper outboxEventMapper,
+                             ObjectMapper objectMapper,
+                             MessagingProperties properties) {
         this.outboxEventMapper = outboxEventMapper;
         this.objectMapper = objectMapper;
+        this.properties = properties;
     }
 
     @Override
@@ -64,9 +71,52 @@ public class OutboxServiceImpl implements OutboxService {
         entity.setEventId(command.eventId());
         entity.setEventType(command.eventType());
         entity.setAggregateId(command.orderNo());
+        entity.setTopic(properties.getOrderExpiryTopic());
+        entity.setMessageType(OutboxMessageType.DELAY.name());
         entity.setPayload(payload);
         entity.setOccurredAt(toUtcLocalDateTime(event.occurredAt()));
         entity.setDeliverAt(toUtcLocalDateTime(event.expireAt()));
+        entity.setStatus(OutboxStatus.PENDING.name());
+        entity.setRetryCount(0);
+        entity.setNextRetryAt(now);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        outboxEventMapper.insert(entity);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void saveBusinessEventInCurrentTransaction(BusinessOutboxCommand command) {
+        if (command == null) {
+            throw new IllegalArgumentException("BusinessOutboxCommand must not be null");
+        }
+        if (command.eventId() == null || command.eventId().isBlank()) {
+            throw new IllegalArgumentException("eventId must not be blank");
+        }
+        if (command.eventType() == null || command.eventType().isBlank()) {
+            throw new IllegalArgumentException("eventType must not be blank");
+        }
+        if (command.aggregateId() == null || command.aggregateId().isBlank()) {
+            throw new IllegalArgumentException("aggregateId must not be blank");
+        }
+        if (command.payload() == null || command.payload().isBlank()) {
+            throw new IllegalArgumentException("payload must not be blank");
+        }
+        if (command.occurredAt() == null) {
+            throw new IllegalArgumentException("occurredAt must not be null");
+        }
+
+        LocalDateTime now = utcNow();
+        LocalDateTime occurredAt = toUtcLocalDateTime(command.occurredAt());
+        OutboxEventEntity entity = new OutboxEventEntity();
+        entity.setEventId(command.eventId());
+        entity.setEventType(command.eventType());
+        entity.setAggregateId(command.aggregateId());
+        entity.setTopic(properties.getTradeEventsTopic());
+        entity.setMessageType(OutboxMessageType.NORMAL.name());
+        entity.setPayload(command.payload());
+        entity.setOccurredAt(occurredAt);
+        entity.setDeliverAt(occurredAt);
         entity.setStatus(OutboxStatus.PENDING.name());
         entity.setRetryCount(0);
         entity.setNextRetryAt(now);

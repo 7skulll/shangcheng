@@ -18,6 +18,8 @@ import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.domain.TradeOrderItemEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderItemMapper;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
+import com.shangcheng.mall.order.port.OrderPaidOutboxCommand;
 import com.shangcheng.mall.payment.domain.PaymentRecordEntity;
 import com.shangcheng.mall.payment.domain.PaymentStatus;
 import com.shangcheng.mall.payment.mapper.PaymentRecordMapper;
@@ -37,6 +39,7 @@ public class MockPaymentService {
     private final PaymentRecordMapper paymentRecordMapper;
     private final InventoryApplicationService inventoryService;
     private final CouponTradeService couponTradeService;
+    private final OrderOutboxPort outboxPort;
     private final Clock clock;
 
     public MockPaymentService(TradeOrderMapper orderMapper,
@@ -44,12 +47,14 @@ public class MockPaymentService {
                               PaymentRecordMapper paymentRecordMapper,
                               InventoryApplicationService inventoryService,
                               CouponTradeService couponTradeService,
+                              OrderOutboxPort outboxPort,
                               Clock clock) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.inventoryService = inventoryService;
         this.couponTradeService = couponTradeService;
+        this.outboxPort = outboxPort;
         this.clock = clock;
     }
 
@@ -83,6 +88,13 @@ public class MockPaymentService {
             if (order.getCouponId() != null) {
                 couponTradeService.useLockedForOrder(orderNo, now);
             }
+            outboxPort.saveOrderPaid(new OrderPaidOutboxCommand(
+                    "order-paid-" + orderNo,
+                    orderNo,
+                    order.getUserId(),
+                    order.getPayAmount(),
+                    now,
+                    now));
             return toResponse(payment, OrderStatus.PAID);
         }
 
