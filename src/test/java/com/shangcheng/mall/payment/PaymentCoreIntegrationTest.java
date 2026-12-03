@@ -24,8 +24,10 @@ import com.shangcheng.mall.order.domain.OrderStatus;
 import com.shangcheng.mall.order.domain.RefundStatus;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelPaymentOutcome;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelRefundOutcome;
+import com.shangcheng.mall.payment.channel.PaymentChannelRegistry;
 import com.shangcheng.mall.payment.channel.TestPaymentChannel;
 import com.shangcheng.mall.payment.domain.PaymentExceptionRecordEntity;
 import com.shangcheng.mall.payment.domain.PaymentRecordEntity;
@@ -45,10 +47,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -95,6 +102,12 @@ class PaymentCoreIntegrationTest {
 
     @Autowired
     private OutboxEventMapper outboxEventMapper;
+
+    @MockitoSpyBean
+    private PaymentChannelRegistry channelRegistry;
+
+    @MockitoSpyBean
+    private OrderOutboxPort orderOutboxPort;
 
     @BeforeEach
     void setUp() {
@@ -429,9 +442,83 @@ class PaymentCoreIntegrationTest {
             assertThat(r3.restocked()).isFalse();
             assertThat(inventoryService.getInventory(skuId).orElseThrow().availableQty()).isEqualTo(5);
             assertThat(testChannel.sawActiveTransaction()).isFalse();
+            mockMvc.perform(get("/api/v1/aftersales/{id}", aftersaleNo)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("REFUNDED"))
+                    .andExpect(jsonPath("$.refundNo").value(refundNo));
         } finally {
             redisCartService.clearCart(buyer.userId());
         }
+    }
+
+    @Test
+    void missingChannelAdapterDoesNotReleaseAnOutstandingPaymentReservation() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc014_missing_adm_" + suffix, "ADMIN");
+        TokenInfo buyer = issueToken("sc014_missing_buy_" + suffix, "BUYER");
+        long sku = createPublishedSku(admin.token(), "miss-" + suffix, 4000);
+        inventoryService.initializeInventory(sku, 5);
+        String orderNo = createOrder(buyer, sku, 1, null, "sc014-missing-" + suffix);
+
+        mockMvc.perform(post("/api/v1/orders/{orderNo}/payments", orderNo)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                .andExpect(status().isOk());
+        PaymentRecordEntity payment = paymentRecordMapper.findByOrderNo(orderNo);
+        assertThat(payment.getChannelTradeNo()).isNotBlank();
+        TradeOrderEntity order = orderMapper.findByOrderNo(orderNo);
+        order.setExpireAt(LocalDateTime.ofInstant(Instant.now().minusSeconds(60), ZoneOffset.UTC));
+        orderMapper.updateById(order);
+        doReturn(false).when(channelRegistry).supports(payment.getChannel());
+
+        var result = orchestrationService.closeExpiredOrderWithChannelCheck(orderNo);
+        assertThat(result.outcome()).isEqualTo(OrderCloseOutcome.PENDING_VERIFICATION);
+        assertThat(orderMapper.findByOrderNo(orderNo).getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT.name());
+        var inventory = inventoryService.getInventory(sku).orElseThrow();
+        assertThat(inventory.reservedQty()).isEqualTo(1);
+        assertThat(inventory.availableQty()).isEqualTo(4);
+    }
+
+    @Test
+    void channelSuccessCanBeRetriedAfterLocalSettlementRollsBack() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc014_rb_adm_" + suffix, "ADMIN");
+        TokenInfo buyer = issueToken("sc014_rb_buy_" + suffix, "BUYER");
+        long sku = createPublishedSku(admin.token(), "rb-" + suffix, 4000);
+        inventoryService.initializeInventory(sku, 5);
+        String orderNo = createOrder(buyer, sku, 1, null, "sc014-rb-" + suffix);
+
+        mockMvc.perform(post("/api/v1/orders/{orderNo}/payments", orderNo)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                .andExpect(status().isOk());
+        PaymentRecordEntity payment = paymentRecordMapper.findByOrderNo(orderNo);
+        testChannel.simulateBuyerPaid(payment.getPaymentNo());
+        String eventId = "cb-rb-" + suffix;
+        String callback = buildPaymentCallbackJson(eventId, payment.getPaymentNo(), orderNo,
+                payment.getChannelTradeNo(), 4000, "CNY", "SUCCEEDED");
+        doThrow(new IllegalStateException("injected outbox write failure"))
+                .doCallRealMethod()
+                .when(orderOutboxPort).saveOrderPaid(argThat(command -> orderNo.equals(command.orderNo())));
+
+        assertThatThrownBy(() -> mockMvc.perform(post("/api/v1/payments/callbacks/{ch}", TestPaymentChannel.CHANNEL_CODE)
+                        .header(TestPaymentChannel.SIGNATURE_HEADER, TestPaymentChannel.sign(callback))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(callback)))
+                .hasRootCauseMessage("injected outbox write failure");
+        assertThat(orderMapper.findByOrderNo(orderNo).getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT.name());
+        assertThat(paymentRecordMapper.findByOrderNo(orderNo).getStatus()).isEqualTo(PaymentStatus.PENDING.name());
+        assertThat(inventoryService.getInventory(sku).orElseThrow().reservedQty()).isEqualTo(1);
+        assertThat(outboxEventMapper.findByEventId("order-paid-" + orderNo)).isNull();
+
+        mockMvc.perform(post("/api/v1/payments/callbacks/{ch}", TestPaymentChannel.CHANNEL_CODE)
+                        .header(TestPaymentChannel.SIGNATURE_HEADER, TestPaymentChannel.sign(callback))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(callback))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.duplicate").value(false));
+        assertThat(orderMapper.findByOrderNo(orderNo).getStatus()).isEqualTo(OrderStatus.PAID.name());
+        assertThat(inventoryService.getInventory(sku).orElseThrow().reservedQty()).isZero();
+        assertThat(outboxEventMapper.findByEventId("order-paid-" + orderNo)).isNotNull();
     }
 
     private String buildPaymentCallbackJson(String eventId,
