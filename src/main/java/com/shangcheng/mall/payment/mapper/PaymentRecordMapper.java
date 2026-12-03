@@ -1,5 +1,8 @@
 package com.shangcheng.mall.payment.mapper;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.shangcheng.mall.payment.domain.PaymentRecordEntity;
 import org.apache.ibatis.annotations.Mapper;
@@ -28,4 +31,20 @@ public interface PaymentRecordMapper extends BaseMapper<PaymentRecordEntity> {
     PaymentRecordEntity findByChannelTradeNo(@Param("channel") String channel,
                                              @Param("merchantId") String merchantId,
                                              @Param("channelTradeNo") String channelTradeNo);
+
+    @Select("""
+            SELECT * FROM payment_record
+            WHERE channel = #{channel}
+              AND merchant_id = #{merchantId}
+              AND currency = #{currency}
+              AND status = 'SUCCEEDED'
+              AND paid_at >= #{startInclusive}
+              AND paid_at < #{endExclusive}
+            ORDER BY id ASC
+            """)
+    List<PaymentRecordEntity> findSucceededByScopeAndPaidAtRange(@Param("channel") String channel,
+                                                                 @Param("merchantId") String merchantId,
+                                                                 @Param("currency") String currency,
+                                                                 @Param("startInclusive") LocalDateTime startInclusive,
+                                                                 @Param("endExclusive") LocalDateTime endExclusive);
 }

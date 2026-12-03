@@ -35,3 +35,10 @@
 ## 4. 渠道环境隔离
 
 `TEST_PAY` 仅在 `dev` 或 `test` profile 注册并作为这两个环境的默认值。其他环境由部署方显式配置 `mall.payment.default-channel` 并注册相应适配器。无可用默认渠道时，新的非零支付请求返回 `503 PAYMENT_CHANNEL_UNAVAILABLE`。已有请求的查询和重试按已持久化的渠道路由，零实付确认依旧在本地完成。
+
+## 5. V10 对账与账单读入约定（SC-016）
+
+- **账单读入端口**：`com.shangcheng.mall.reconciliation.bill.ChannelBillReaderPort`（`channelCode`、`fetchBill(merchantId, billDate, currency)`），由 SC-015 实现并注册到 `ChannelBillReaderRegistry`，严禁在数据库事务内调用。
+- **管理端接口**（均需 `ADMIN` 角色）：`/api/v1/admin/reconciliation/batches/import`、`/batches/fetch`、`/batches`、`/discrepancies`、`/discrepancies/{discrepancyNo}` 与 `/discrepancies/{discrepancyNo}/resolve`。
+- **V10 表约束**：`reconciliation_batch` 以 `(channel, merchant_id, bill_date, currency)` 保证批次唯一；`reconciliation_discrepancy` 以 `(batch_id, dedup_key)` 保证重导无重复差异；`reconciliation_discrepancy_action` 记录所有处置及被拦截的非法自动补偿审计。
+- **补偿边界**：仅精确同金额的 `STATUS_LAG` 允许执行 `COMPENSATE_PAYMENT` / `COMPENSATE_REFUND`，并统一收口至 `PaymentTxService`；其余歧义差异拒绝自动动账并进入人工处置。
