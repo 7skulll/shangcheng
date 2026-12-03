@@ -2,7 +2,9 @@ package com.shangcheng.mall.payment.domain;
 
 import java.time.LocalDateTime;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -15,11 +17,21 @@ public class PaymentRecordEntity {
     private String orderNo;
     private Long userId;
     private String channel;
+    private String merchantId;
+    private String productCode;
+    private String channelTradeNo;
+    private String payUrl;
     private Long amount;
     private String currency;
     private String status;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String failureReason;
     private LocalDateTime paidAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime nextVerifyAt;
+    private LocalDateTime closedAt;
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     public Long getId() {
         return id;
@@ -61,6 +73,38 @@ public class PaymentRecordEntity {
         this.channel = channel;
     }
 
+    public String getMerchantId() {
+        return merchantId;
+    }
+
+    public void setMerchantId(String merchantId) {
+        this.merchantId = merchantId;
+    }
+
+    public String getProductCode() {
+        return productCode;
+    }
+
+    public void setProductCode(String productCode) {
+        this.productCode = productCode;
+    }
+
+    public String getChannelTradeNo() {
+        return channelTradeNo;
+    }
+
+    public void setChannelTradeNo(String channelTradeNo) {
+        this.channelTradeNo = channelTradeNo;
+    }
+
+    public String getPayUrl() {
+        return payUrl;
+    }
+
+    public void setPayUrl(String payUrl) {
+        this.payUrl = payUrl;
+    }
+
     public Long getAmount() {
         return amount;
     }
@@ -85,6 +129,14 @@ public class PaymentRecordEntity {
         this.status = status;
     }
 
+    public String getFailureReason() {
+        return failureReason;
+    }
+
+    public void setFailureReason(String failureReason) {
+        this.failureReason = failureReason;
+    }
+
     public LocalDateTime getPaidAt() {
         return paidAt;
     }
@@ -93,11 +145,35 @@ public class PaymentRecordEntity {
         this.paidAt = paidAt;
     }
 
+    public LocalDateTime getNextVerifyAt() {
+        return nextVerifyAt;
+    }
+
+    public void setNextVerifyAt(LocalDateTime nextVerifyAt) {
+        this.nextVerifyAt = nextVerifyAt;
+    }
+
+    public LocalDateTime getClosedAt() {
+        return closedAt;
+    }
+
+    public void setClosedAt(LocalDateTime closedAt) {
+        this.closedAt = closedAt;
+    }
+
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public LocalDateTime getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(LocalDateTime updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

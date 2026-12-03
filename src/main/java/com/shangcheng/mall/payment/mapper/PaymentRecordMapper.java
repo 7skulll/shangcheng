@@ -11,4 +11,21 @@ public interface PaymentRecordMapper extends BaseMapper<PaymentRecordEntity> {
 
     @Select("SELECT * FROM payment_record WHERE order_no = #{orderNo}")
     PaymentRecordEntity findByOrderNo(@Param("orderNo") String orderNo);
+
+    @Select("SELECT * FROM payment_record WHERE order_no = #{orderNo} FOR UPDATE")
+    PaymentRecordEntity findByOrderNoForUpdate(@Param("orderNo") String orderNo);
+
+    @Select("SELECT * FROM payment_record WHERE payment_no = #{paymentNo}")
+    PaymentRecordEntity findByPaymentNo(@Param("paymentNo") String paymentNo);
+
+    @Select("SELECT * FROM payment_record WHERE payment_no = #{paymentNo} FOR UPDATE")
+    PaymentRecordEntity findByPaymentNoForUpdate(@Param("paymentNo") String paymentNo);
+
+    @Select("""
+            SELECT * FROM payment_record
+            WHERE channel = #{channel} AND merchant_id = #{merchantId} AND channel_trade_no = #{channelTradeNo}
+            """)
+    PaymentRecordEntity findByChannelTradeNo(@Param("channel") String channel,
+                                             @Param("merchantId") String merchantId,
+                                             @Param("channelTradeNo") String channelTradeNo);
 }

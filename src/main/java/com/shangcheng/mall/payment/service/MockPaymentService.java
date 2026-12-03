@@ -73,11 +73,14 @@ public class MockPaymentService {
             payment.setOrderNo(orderNo);
             payment.setUserId(userId);
             payment.setChannel(CHANNEL_MOCK);
+            payment.setMerchantId("MOCK_MERCHANT");
+            payment.setProductCode("MOCK");
             payment.setAmount(order.getPayAmount());
             payment.setCurrency(order.getCurrency());
             payment.setStatus(PaymentStatus.SUCCEEDED.name());
             payment.setPaidAt(nowUtc);
             payment.setCreatedAt(nowUtc);
+            payment.setUpdatedAt(nowUtc);
             paymentRecordMapper.insert(payment);
 
             List<TradeOrderItemEntity> items = orderItemMapper.findByOrderNoOrderBySkuId(orderNo);

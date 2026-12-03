@@ -5,6 +5,8 @@ spring:
     password: ${MALL_DB_PASSWORD}
     hikari:
       maximum-pool-size: 32
+      minimum-idle: 2
+      idle-timeout: 15000
   data:
     redis:
       host: ${MALL_REDIS_HOST:127.0.0.1}
