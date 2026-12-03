@@ -1,0 +1,59 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: ${MALL_DB_POOL_SIZE:32}
+      connection-timeout: 3000
+  data:
+    redis:
+      connect-timeout: 2s
+      timeout: 2s
+
+server:
+  forward-headers-strategy: framework
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+  metrics:
+    tags:
+      application: mall
+  defaults:
+    metrics:
+      export:
+        enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+mall:
+  auth:
+    mode: jwt
+    jws:
+      issuer: ${MALL_AUTH_ISSUER}
+      audience: ${MALL_AUTH_AUDIENCE:mall-api}
+      allowed-algorithms: RS256,ES256
+      clock-skew: PT30S
+      user-id-claim: uid
+      username-claim: preferred_username
+      role-claim: role
+      keys:
+        - kid: ${MALL_AUTH_KEY_KID}
+          jwk-set-uri: ${MALL_AUTH_JWKS_URI:}
+          public-key: ${MALL_AUTH_PUBLIC_KEY:}

@@ -19,6 +19,7 @@
         <mybatis-plus.version>3.5.18</mybatis-plus.version>
         <rocketmq-client.version>5.2.2</rocketmq-client.version>
         <redisson.version>3.43.0</redisson.version>
+        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
     </properties>
 
     <dependencies>
@@ -29,6 +30,15 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus-jose-jwt.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
