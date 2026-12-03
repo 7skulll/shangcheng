@@ -31,6 +31,11 @@ import com.shangcheng.mall.messaging.service.OrderExpiryMessageSender;
 import com.shangcheng.mall.messaging.service.OrderExpiryScanService;
 import com.shangcheng.mall.messaging.service.OutboxRelayService;
 import com.shangcheng.mall.messaging.service.RocketMqOrderExpiryMessageSender;
+import com.shangcheng.mall.messaging.service.TradeEventConsumer;
+import com.shangcheng.mall.messaging.service.TradeEventConsumerManager;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
+import com.shangcheng.mall.order.port.OrderPaidOutboxCommand;
+import org.apache.rocketmq.client.apis.ClientException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -113,6 +118,12 @@ class MessagingIntegrationTest {
 
     @Autowired
     private OutboxService outboxService;
+
+    @Autowired
+    private OrderOutboxPort orderOutboxPort;
+
+    @Autowired
+    private TradeEventConsumerManager tradeEventConsumerManager;
 
     @Autowired
     private OutboxEventMapper outboxEventMapper;
@@ -325,46 +336,66 @@ class MessagingIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "MALL_BROKER_OUTAGE_TEST", matches = "true")
     void realRocketMqBrokerStopAndStartTriggersOutboxRetryAndRedelivery() throws Exception {
         String eventId = "evt-real-outage-" + UUID.randomUUID();
+        String paidEventId = "evt-real-paid-outage-" + UUID.randomUUID();
         String orderNo = "ORD-REAL-OUTAGE-" + UUID.randomUUID().toString().substring(0, 8);
         Instant now = Instant.now();
 
-        transactionTemplate.executeWithoutResult(status ->
-                outboxService.saveInCurrentTransaction(
-                        OutboxCommand.orderExpiryRequested(eventId, orderNo, now, now.plusSeconds(2))));
+        transactionTemplate.executeWithoutResult(status -> {
+            outboxService.saveInCurrentTransaction(
+                    OutboxCommand.orderExpiryRequested(eventId, orderNo, now, now.plusSeconds(2)));
+            orderOutboxPort.saveOrderPaid(new OrderPaidOutboxCommand(
+                    paidEventId, orderNo, 9001L, 1000L, now, now));
+        });
 
         String broker = System.getenv().getOrDefault("MALL_TEST_BROKER_CONTAINER", "shangcheng-rocketmq-broker-1");
         runDocker("stop", broker);
         try {
-            // Allow proxy route cache to observe broker unavailability and attempt relay
-            OutboxEventEntity pending = outboxEventMapper.findByEventId(eventId);
-            boolean sentWhileDown = outboxRelayService.relaySingle(pending, Instant.now());
-            assertThat(sentWhileDown).isFalse();
-
-            OutboxEventEntity failed = outboxEventMapper.findByEventId(eventId);
-            assertThat(failed.getStatus()).isEqualTo(OutboxStatus.PENDING.name());
-            assertThat(failed.getRetryCount()).isEqualTo(1);
-            assertThat(failed.getEventId()).isEqualTo(eventId);
+            for (String pendingId : List.of(eventId, paidEventId)) {
+                OutboxEventEntity pending = outboxEventMapper.findByEventId(pendingId);
+                assertThat(outboxRelayService.relaySingle(pending, Instant.now())).isFalse();
+                OutboxEventEntity failed = outboxEventMapper.findByEventId(pendingId);
+                assertThat(failed.getStatus()).isEqualTo(OutboxStatus.PENDING.name());
+                assertThat(failed.getRetryCount()).isEqualTo(1);
+                assertThat(failed.getEventId()).isEqualTo(pendingId);
+            }
         } finally {
             runDocker("start", broker);
         }
 
-        // Wait for broker to register back with namesrv/proxy, then retry with the same eventId
-        Instant retryDeadline = Instant.now().plusSeconds(45);
-        boolean recovered = false;
-        while (Instant.now().isBefore(retryDeadline)) {
-            OutboxEventEntity current = outboxEventMapper.findByEventId(eventId);
-            if (outboxRelayService.relaySingle(current, Instant.now())) {
-                recovered = true;
-                break;
+        relayAfterBrokerRestart(paidEventId);
+        relayAfterBrokerRestart(eventId);
+        String notificationGroup = messagingProperties.getNotificationConsumerGroup();
+        TradeEventConsumer notificationConsumer = tradeEventConsumerManager.getConsumer(notificationGroup);
+        Instant deadline = Instant.now().plusSeconds(30);
+        while (Instant.now().isBefore(deadline)
+                && consumedEventMapper.countByGroupAndEventId(notificationGroup, paidEventId) == 0) {
+            try {
+                notificationConsumer.pollOnce(16);
+            } catch (ClientException ex) {
+                notificationConsumer.resetConsumer();
+                Thread.sleep(1000L);
             }
-            Thread.sleep(2000L);
         }
-        assertThat(recovered).isTrue();
-        assertThat(outboxEventMapper.findByEventId(eventId).getStatus()).isEqualTo(OutboxStatus.SENT.name());
+        assertThat(consumedEventMapper.countByGroupAndEventId(notificationGroup, paidEventId)).isEqualTo(1);
 
         orderExpiryConsumer.resetConsumer();
         waitUntilOrderClosed(orderNo, Duration.ofSeconds(30));
         assertThat(gateway.closeCount(orderNo)).isEqualTo(1);
+    }
+
+    private void relayAfterBrokerRestart(String eventId) throws InterruptedException {
+        Instant deadline = Instant.now().plusSeconds(45);
+        while (Instant.now().isBefore(deadline)) {
+            OutboxEventEntity current = outboxEventMapper.findByEventId(eventId);
+            if (outboxRelayService.relaySingle(current, Instant.now())) {
+                assertThat(outboxEventMapper.findByEventId(eventId).getStatus()).isEqualTo(OutboxStatus.SENT.name());
+                return;
+            }
+            Thread.sleep(2000L);
+        }
+        assertThat(outboxEventMapper.findByEventId(eventId).getStatus())
+                .as("Outbox event %s recovered after broker restart", eventId)
+                .isEqualTo(OutboxStatus.SENT.name());
     }
 
     private static void runDocker(String... args) throws Exception {

@@ -4,26 +4,29 @@ import com.shangcheng.mall.messaging.service.DeadLetterService;
 import com.shangcheng.mall.notification.channel.NotificationChannel;
 import com.shangcheng.mall.notification.channel.NotificationRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class NotificationService {
 
     private final NotificationLogTxService txService;
     private final NotificationChannel notificationChannel;
+    private final NotificationDeliveryLock deliveryLock;
 
     public NotificationService(NotificationLogTxService txService,
-                               NotificationChannel notificationChannel) {
+                               NotificationChannel notificationChannel,
+                               NotificationDeliveryLock deliveryLock) {
         this.txService = txService;
         this.notificationChannel = notificationChannel;
+        this.deliveryLock = deliveryLock;
     }
 
     public static String buildRequestNo(String channel, String eventId) {
         return "NTF:" + channel + ":" + eventId;
     }
 
-    /**
-     * Intentionally NOT @Transactional: external channel invocation MUST occur outside database transactions.
-     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public boolean deliver(String consumerGroup,
                            String eventId,
                            String eventType,
@@ -33,21 +36,26 @@ public class NotificationService {
         String channel = notificationChannel.channelName();
         String requestNo = buildRequestNo(channel, eventId);
 
-        boolean shouldSend = txService.prepareDelivery(
-                consumerGroup, requestNo, eventId, eventType, orderNo, userId, channel, payload);
+        NotificationRequest request = new NotificationRequest(
+                requestNo, eventId, eventType, orderNo, userId, channel, payload);
+        return deliveryLock.withRequestLock(requestNo, () -> sendIfPending(consumerGroup, request));
+    }
+
+    private boolean sendIfPending(String consumerGroup, NotificationRequest request) {
+        boolean shouldSend = txService.prepareDelivery(consumerGroup, request.requestNo(), request.eventId(),
+                request.eventType(), request.orderNo(), request.userId(), request.channel(), request.payload());
         if (!shouldSend) {
             return false;
         }
 
-        NotificationRequest request = new NotificationRequest(
-                requestNo, eventId, eventType, orderNo, userId, channel, payload);
         try {
             notificationChannel.send(request);
-            txService.markSucceeded(consumerGroup, requestNo, eventId, eventType, orderNo);
-            return true;
-        } catch (Exception ex) {
-            txService.markFailed(requestNo, DeadLetterService.truncateError(ex));
+        } catch (RuntimeException ex) {
+            txService.markFailed(request.requestNo(), DeadLetterService.truncateError(ex));
             throw ex;
         }
+        txService.markSucceeded(consumerGroup, request.requestNo(), request.eventId(),
+                request.eventType(), request.orderNo());
+        return true;
     }
 }

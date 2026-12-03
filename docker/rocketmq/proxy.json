@@ -1,4 +1,8 @@
 {
   "rocketMQClusterName": "DefaultCluster",
-  "useEndpointPortFromRequest": true
+  "useEndpointPortFromRequest": true,
+  "topicRouteServiceCacheRefreshSeconds": 3,
+  "topicRouteServiceCacheExpiredSeconds": 10,
+  "topicConfigCacheRefreshSeconds": 3,
+  "topicConfigCacheExpiredSeconds": 10
 }

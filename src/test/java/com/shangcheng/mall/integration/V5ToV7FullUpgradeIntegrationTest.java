@@ -54,11 +54,12 @@ class V5ToV7FullUpgradeIntegrationTest {
                     """);
         }
 
-        Flyway flywayLatest = Flyway.configure()
+        Flyway flywayV7 = Flyway.configure()
                 .dataSource(url, user, password)
                 .locations("classpath:db/migration")
+                .target("7")
                 .load();
-        var result = flywayLatest.migrate();
+        var result = flywayV7.migrate();
         assertThat(result.migrationsExecuted).isEqualTo(2); // V6 and V7
 
         try (Connection conn = DriverManager.getConnection(url, user, password);
