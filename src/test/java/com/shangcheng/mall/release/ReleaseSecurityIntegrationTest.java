@@ -17,6 +17,7 @@ import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.shangcheng.mall.catalog.web.CatalogDtos;
+import com.shangcheng.mall.payment.channel.TestPaymentChannel;
 import com.shangcheng.mall.user.dev.DevAuthController;
 import com.shangcheng.mall.user.dev.DevAuthTokenService;
 import org.junit.jupiter.api.Test;
@@ -176,6 +177,11 @@ class ReleaseSecurityIntegrationTest {
         mvc.perform(post("/api/v1/admin/products")
                         .header(HttpHeaders.AUTHORIZATION, bearer(token(admin)))
                         .header("X-Request-Id", "release-test-request")
+                        .header("X-Forwarded-For", "192.0.2.123")
+                        .with(requestContext -> {
+                            requestContext.setRemoteAddr("192.0.2.42");
+                            return requestContext;
+                        })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(request)))
                 .andExpect(status().isCreated())
@@ -191,6 +197,7 @@ class ReleaseSecurityIntegrationTest {
                 .andExpect(jsonPath("$.items[0].actorRole").value("ADMIN"))
                 .andExpect(jsonPath("$.items[0].httpMethod").value("POST"))
                 .andExpect(jsonPath("$.items[0].requestId").value("release-test-request"))
+                .andExpect(jsonPath("$.items[0].clientIp").value("192.0.2.42"))
                 .andExpect(jsonPath("$.items[0].durationMs", greaterThanOrEqualTo(0)));
     }
 
@@ -261,6 +268,8 @@ class ReleaseSecurityIntegrationTest {
         assertThat(context.getBean(com.shangcheng.mall.user.api.AuthContext.class))
                 .isInstanceOf(com.shangcheng.mall.security.web.JwtAuthContext.class);
         assertThat(context.containsBean("verificationKeyRing")).isTrue();
+        assertThat(context.getBeansOfType(TestPaymentChannel.class)).isEmpty();
+        assertThat(context.getEnvironment().getProperty("server.forward-headers-strategy")).isEqualTo("none");
     }
 
     @Test

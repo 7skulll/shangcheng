@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class V8ToV9MigrationUpgradeTest {
 
     @Test
-    void upgradesFromV8WithLegacyMockPaymentAndRefundToV9Cleanly() throws Exception {
+    void upgradesFromV8WithLegacyMockPaymentAndRefundThroughReleaseSchema() throws Exception {
         String url = System.getenv("MALL_SC014_UPGRADE_DB_URL");
         String user = System.getenv().getOrDefault("MALL_DB_USERNAME", "mall");
         String password = System.getenv("MALL_DB_PASSWORD");
@@ -96,6 +96,30 @@ class V8ToV9MigrationUpgradeTest {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getString("status")).isEqualTo("OPEN");
             }
+        }
+
+        Flyway releaseFlyway = Flyway.configure()
+                .dataSource(url, user, password)
+                .locations("classpath:db/migration")
+                .target("11")
+                .load();
+        assertThat(releaseFlyway.migrate().migrationsExecuted).isEqualTo(2);
+        releaseFlyway.validate();
+        try (Connection conn = DriverManager.getConnection(url, user, password);
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("""
+                     SELECT p.channel, p.merchant_id, r.amount,
+                            (SELECT COUNT(*) FROM reconciliation_batch) AS batches,
+                            (SELECT COUNT(*) FROM admin_audit_log) AS audit_rows
+                     FROM payment_record p JOIN refund_record r ON r.payment_no = p.payment_no
+                     WHERE p.payment_no = 'PAY-V8-LEGACY-001'
+                     """)) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString("channel")).isEqualTo("MOCK");
+            assertThat(rs.getString("merchant_id")).isEqualTo("MOCK_MERCHANT");
+            assertThat(rs.getLong("amount")).isEqualTo(10000L);
+            assertThat(rs.getInt("batches")).isZero();
+            assertThat(rs.getInt("audit_rows")).isZero();
         }
     }
 }

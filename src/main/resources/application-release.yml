@@ -9,7 +9,6 @@ spring:
       timeout: 2s
 
 server:
-  forward-headers-strategy: framework
   error:
     include-message: never
     include-stacktrace: never
