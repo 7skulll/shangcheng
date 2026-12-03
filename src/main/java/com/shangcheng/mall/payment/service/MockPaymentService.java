@@ -24,9 +24,12 @@ import com.shangcheng.mall.payment.domain.PaymentRecordEntity;
 import com.shangcheng.mall.payment.domain.PaymentStatus;
 import com.shangcheng.mall.payment.mapper.PaymentRecordMapper;
 import com.shangcheng.mall.payment.web.MockPayResponse;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 仅供开发与测试环境的模拟支付，发布环境不装配，避免出现绕过渠道的确认路径。 */
+@Profile({"dev", "test"})
 @Service
 public class MockPaymentService {
 
@@ -73,11 +76,14 @@ public class MockPaymentService {
             payment.setOrderNo(orderNo);
             payment.setUserId(userId);
             payment.setChannel(CHANNEL_MOCK);
+            payment.setMerchantId("MOCK_MERCHANT");
+            payment.setProductCode("MOCK");
             payment.setAmount(order.getPayAmount());
             payment.setCurrency(order.getCurrency());
             payment.setStatus(PaymentStatus.SUCCEEDED.name());
             payment.setPaidAt(nowUtc);
             payment.setCreatedAt(nowUtc);
+            payment.setUpdatedAt(nowUtc);
             paymentRecordMapper.insert(payment);
 
             List<TradeOrderItemEntity> items = orderItemMapper.findByOrderNoOrderBySkuId(orderNo);

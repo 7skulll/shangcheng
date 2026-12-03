@@ -39,6 +39,18 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
 
     @Update("""
             UPDATE trade_order
+            SET status = 'PAID',
+                paid_at = #{paidAt},
+                updated_at = #{now}
+            WHERE order_no = #{orderNo}
+              AND status = 'PENDING_PAYMENT'
+            """)
+    int markPaidIfPending(@Param("orderNo") String orderNo,
+                          @Param("paidAt") LocalDateTime paidAt,
+                          @Param("now") LocalDateTime now);
+
+    @Update("""
+            UPDATE trade_order
             SET status = 'CLOSED',
                 closed_at = #{now},
                 close_reason = #{closeReason},

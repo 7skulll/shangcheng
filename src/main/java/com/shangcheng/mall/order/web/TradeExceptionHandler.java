@@ -12,7 +12,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice(basePackages = {
         "com.shangcheng.mall.inventory",
         "com.shangcheng.mall.order",
-        "com.shangcheng.mall.payment"
+        "com.shangcheng.mall.payment",
+        "com.shangcheng.mall.reconciliation"
 })
 public class TradeExceptionHandler {
 

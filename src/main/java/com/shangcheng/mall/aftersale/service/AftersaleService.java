@@ -26,6 +26,7 @@ import com.shangcheng.mall.aftersale.web.AftersaleDtos;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -284,6 +285,39 @@ public class AftersaleService {
                     outcome.failureReason() == null ? "Mock refund failed" : outcome.failureReason(), now);
         }
         return toResponse(requireTicket(aftersaleNo));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireChannelRefundPending(String orderNo, String aftersaleNo) {
+        AftersaleTicketEntity ticket = lockChannelRefundTicket(orderNo, aftersaleNo);
+        if (statusOf(ticket) != AftersaleStatus.REFUND_PENDING) {
+            throw AftersaleException.conflict("AFTERSALE_STATE_CONFLICT",
+                    "Refund requires REFUND_PENDING, actual " + ticket.getStatus());
+        }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void confirmChannelRefund(String orderNo, String aftersaleNo, String refundNo, Instant refundedAt) {
+        AftersaleTicketEntity ticket = lockChannelRefundTicket(orderNo, aftersaleNo);
+        AftersaleStatus status = statusOf(ticket);
+        if (status == AftersaleStatus.REFUNDED && refundNo.equals(ticket.getRefundNo())) {
+            return;
+        }
+        LocalDateTime updatedAt = now();
+        LocalDateTime confirmedAt = refundedAt == null ? updatedAt : LocalDateTime.ofInstant(refundedAt, ZoneOffset.UTC);
+        if (status != AftersaleStatus.REFUND_PENDING
+                || ticketMapper.markRefunded(ticket.getId(), refundNo, confirmedAt, updatedAt) != 1) {
+            throw AftersaleException.conflict("AFTERSALE_STATE_CONFLICT",
+                    "Could not confirm refund for aftersale " + aftersaleNo + " in status " + status);
+        }
+    }
+
+    private AftersaleTicketEntity lockChannelRefundTicket(String orderNo, String aftersaleNo) {
+        AftersaleTicketEntity ticket = ticketMapper.findByAftersaleNoForUpdate(aftersaleNo);
+        if (ticket == null || !orderNo.equals(ticket.getOrderNo())) {
+            throw AftersaleException.notFound("AFTERSALE_NOT_FOUND", "Aftersale not found: " + aftersaleNo);
+        }
+        return ticket;
     }
 
     private static void validateEligibility(AftersaleOrderView view, AftersaleType type) {

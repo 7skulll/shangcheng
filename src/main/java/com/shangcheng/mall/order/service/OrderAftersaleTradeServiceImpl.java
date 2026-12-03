@@ -347,6 +347,7 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
             record.setPaymentNo(payment.getPaymentNo());
             record.setUserId(order.getUserId());
             record.setChannel(CHANNEL_MOCK);
+            record.setMerchantId("MOCK_MERCHANT");
             record.setAmount(refundAmount);
             record.setCurrency(order.getCurrency());
             record.setStatus(RefundRecordStatus.PENDING.name());

@@ -19,11 +19,15 @@ public class RefundRecordEntity {
     private String paymentNo;
     private Long userId;
     private String channel;
+    private String merchantId;
+    private String channelRefundNo;
     private Long amount;
     private String currency;
     private String status;
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String failureReason;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime nextVerifyAt;
     private LocalDateTime refundedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -82,6 +86,30 @@ public class RefundRecordEntity {
 
     public void setChannel(String channel) {
         this.channel = channel;
+    }
+
+    public String getMerchantId() {
+        return merchantId;
+    }
+
+    public void setMerchantId(String merchantId) {
+        this.merchantId = merchantId;
+    }
+
+    public String getChannelRefundNo() {
+        return channelRefundNo;
+    }
+
+    public void setChannelRefundNo(String channelRefundNo) {
+        this.channelRefundNo = channelRefundNo;
+    }
+
+    public LocalDateTime getNextVerifyAt() {
+        return nextVerifyAt;
+    }
+
+    public void setNextVerifyAt(LocalDateTime nextVerifyAt) {
+        this.nextVerifyAt = nextVerifyAt;
     }
 
     public Long getAmount() {

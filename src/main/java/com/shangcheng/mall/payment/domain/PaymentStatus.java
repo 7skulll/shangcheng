@@ -1,5 +1,9 @@
 package com.shangcheng.mall.payment.domain;
 
 public enum PaymentStatus {
-    SUCCEEDED
+    PENDING,
+    VERIFYING,
+    SUCCEEDED,
+    CLOSED,
+    FAILED
 }

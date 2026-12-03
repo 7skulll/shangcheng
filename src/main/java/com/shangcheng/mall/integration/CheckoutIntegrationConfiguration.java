@@ -31,6 +31,7 @@ import com.shangcheng.mall.order.port.OrderOutboxPort;
 import com.shangcheng.mall.order.port.OrderPaidOutboxCommand;
 import com.shangcheng.mall.order.port.OrderRefundedOutboxCommand;
 import com.shangcheng.mall.order.port.SkuCheckoutSnapshot;
+import com.shangcheng.mall.payment.service.PaymentOrchestrationService;
 import com.shangcheng.mall.user.api.AuthContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -145,14 +146,16 @@ public class CheckoutIntegrationConfiguration {
     }
 
     @Bean
-    OrderExpiryGateway tradeExpiryGateway(OrderExpiryService orders) {
+    OrderExpiryGateway tradeExpiryGateway(OrderExpiryService orders,
+                                          PaymentOrchestrationService paymentOrchestrationService) {
         return new OrderExpiryGateway() {
             @Override
             public OrderCloseActionResult closeExpiredOrder(String orderNo, Instant now) {
-                return switch (orders.closeExpiredOrder(orderNo).outcome()) {
+                return switch (paymentOrchestrationService.closeExpiredOrderWithChannelCheck(orderNo).outcome()) {
                     case CLOSED -> OrderCloseActionResult.CLOSED;
                     case ALREADY_CLOSED -> OrderCloseActionResult.ALREADY_CLOSED;
                     case ALREADY_PAID -> OrderCloseActionResult.ALREADY_PAID;
+                    case PENDING_VERIFICATION -> OrderCloseActionResult.PENDING_VERIFICATION;
                     case NOT_EXPIRED -> OrderCloseActionResult.NOT_EXPIRED;
                     case NOT_FOUND -> OrderCloseActionResult.NOT_FOUND;
                 };
