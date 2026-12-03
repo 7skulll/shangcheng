@@ -2,6 +2,7 @@ package com.shangcheng.mall.payment.channel;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -16,14 +17,14 @@ public class PaymentChannelRegistry {
     private final String defaultChannelCode;
 
     public PaymentChannelRegistry(List<PaymentChannelPort> channels,
-                                  @Value("${mall.payment.default-channel:TEST_PAY}") String defaultChannelCode) {
+                                  @Value("${mall.payment.default-channel:}") String defaultChannelCode) {
         this.channelsByCode = channels.stream()
                 .collect(Collectors.toMap(PaymentChannelPort::channelCode, Function.identity()));
         this.defaultChannelCode = defaultChannelCode;
     }
 
-    public PaymentChannelPort getDefaultChannel() {
-        return getRequired(defaultChannelCode);
+    public Optional<PaymentChannelPort> defaultChannel() {
+        return Optional.ofNullable(channelsByCode.get(defaultChannelCode));
     }
 
     public PaymentChannelPort getRequired(String channelCode) {

@@ -11,6 +11,10 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("payment_record")
 public class PaymentRecordEntity {
 
+    public boolean isMockChannel() {
+        return "MOCK".equals(channel);
+    }
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private String paymentNo;

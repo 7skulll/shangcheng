@@ -20,6 +20,7 @@ import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.messaging.mapper.OutboxEventMapper;
 import com.shangcheng.mall.order.api.OrderCloseOutcome;
 import com.shangcheng.mall.order.api.OrderCloseResult;
+import com.shangcheng.mall.order.api.OrderExpiryService;
 import com.shangcheng.mall.order.domain.OrderStatus;
 import com.shangcheng.mall.order.domain.RefundStatus;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
@@ -78,6 +79,9 @@ class PaymentCoreIntegrationTest {
 
     @Autowired
     private PaymentOrchestrationService orchestrationService;
+
+    @Autowired
+    private OrderExpiryService localExpiryService;
 
     @Autowired
     private InventoryApplicationService inventoryService;
@@ -412,6 +416,10 @@ class PaymentCoreIntegrationTest {
                             .andExpect(status().isCreated())
                             .andReturn().getResponse().getContentAsString())
                     .get("aftersaleNo").asText();
+            assertThatThrownBy(() -> orchestrationService.executeChannelRefund(orderNo, aftersaleNo))
+                    .hasMessageContaining("REFUND_PENDING");
+            assertThat(refundRecordMapper.findByAftersaleNo(aftersaleNo)).isNull();
+            assertThat(testChannel.getCreateRefundCalls()).isZero();
             mockMvc.perform(post("/api/v1/admin/aftersales/{as}/approve", aftersaleNo)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
                     .andExpect(status().isOk());
@@ -427,6 +435,19 @@ class PaymentCoreIntegrationTest {
 
             // 2. Channel refund completes -> queryAndReconcileRefund converges to SUCCEEDED + restocks once + OrderRefunded
             testChannel.simulateRefundSucceeded(refundNo);
+            doThrow(new IllegalStateException("injected refund outbox failure"))
+                    .doCallRealMethod()
+                    .when(orderOutboxPort).saveOrderRefunded(argThat(command -> orderNo.equals(command.orderNo())));
+            assertThatThrownBy(() -> orchestrationService.queryAndReconcileRefund(aftersaleNo))
+                    .hasMessage("injected refund outbox failure");
+            assertThat(refundRecordMapper.findByRefundNo(refundNo).getStatus())
+                    .isEqualTo(RefundRecordStatus.VERIFYING.name());
+            assertThat(inventoryService.getInventory(skuId).orElseThrow().availableQty()).isEqualTo(4);
+            mockMvc.perform(get("/api/v1/aftersales/{id}", aftersaleNo)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("REFUND_PENDING"));
+
             var r2 = orchestrationService.queryAndReconcileRefund(aftersaleNo);
             assertThat(r2.refundNo()).isEqualTo(refundNo);
             assertThat(r2.recordStatus()).isEqualTo(RefundRecordStatus.SUCCEEDED);
@@ -469,6 +490,8 @@ class PaymentCoreIntegrationTest {
         TradeOrderEntity order = orderMapper.findByOrderNo(orderNo);
         order.setExpireAt(LocalDateTime.ofInstant(Instant.now().minusSeconds(60), ZoneOffset.UTC));
         orderMapper.updateById(order);
+        assertThat(localExpiryService.closeExpiredOrder(orderNo).outcome())
+                .isEqualTo(OrderCloseOutcome.PENDING_VERIFICATION);
         doReturn(false).when(channelRegistry).supports(payment.getChannel());
 
         var result = orchestrationService.closeExpiredOrderWithChannelCheck(orderNo);

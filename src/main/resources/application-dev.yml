@@ -13,5 +13,7 @@ management:
       show-details: always
 
 mall:
+  payment:
+    default-channel: ${MALL_PAYMENT_DEFAULT_CHANNEL:TEST_PAY}
   rocketmq:
     endpoint: ${MALL_ROCKETMQ_ENDPOINT:127.0.0.1:18081}

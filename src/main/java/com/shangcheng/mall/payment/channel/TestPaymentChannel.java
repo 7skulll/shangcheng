@@ -28,6 +28,7 @@ import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelQueryRefu
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelRefundOutcome;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelRefundResult;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.VerifiedChannelCallback;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -35,6 +36,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Controllable in-memory test payment channel for SC-014 verification.
  * Enforces outside-transaction invocation and HMAC-SHA256 callback signing.
  */
+@Profile({"dev", "test"})
 @Component
 public class TestPaymentChannel implements PaymentChannelPort {
 

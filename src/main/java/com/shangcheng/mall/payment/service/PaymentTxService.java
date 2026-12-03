@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
+import com.shangcheng.mall.aftersale.service.AftersaleService;
 import com.shangcheng.mall.coupon.api.CouponTradeService;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.SkuQuantity;
@@ -35,6 +36,7 @@ import com.shangcheng.mall.payment.domain.RefundRecordStatus;
 import com.shangcheng.mall.payment.mapper.PaymentCallbackEventMapper;
 import com.shangcheng.mall.payment.mapper.PaymentRecordMapper;
 import com.shangcheng.mall.payment.mapper.RefundRecordMapper;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,6 +56,7 @@ public class PaymentTxService {
             .withZone(ZoneOffset.UTC);
 
     private final TradeOrderMapper orderMapper;
+    private final AftersaleService aftersaleService;
     private final TradeOrderItemMapper orderItemMapper;
     private final PaymentRecordMapper paymentRecordMapper;
     private final RefundRecordMapper refundRecordMapper;
@@ -66,6 +69,7 @@ public class PaymentTxService {
 
     public PaymentTxService(TradeOrderMapper orderMapper,
                             TradeOrderItemMapper orderItemMapper,
+                            AftersaleService aftersaleService,
                             PaymentRecordMapper paymentRecordMapper,
                             RefundRecordMapper refundRecordMapper,
                             PaymentCallbackEventMapper callbackEventMapper,
@@ -75,6 +79,7 @@ public class PaymentTxService {
                             OrderOutboxPort outboxPort,
                             Clock clock) {
         this.orderMapper = orderMapper;
+        this.aftersaleService = aftersaleService;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.refundRecordMapper = refundRecordMapper;
@@ -202,6 +207,11 @@ public class PaymentTxService {
 
         if (!order.getExpireAt().isAfter(nowUtc)) {
             throw TradeException.conflict("ORDER_EXPIRED", "Order has expired and cannot be paid: " + orderNo);
+        }
+
+        if (channel == null) {
+            throw new TradeException(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_CHANNEL_UNAVAILABLE",
+                    "No payment channel is configured");
         }
 
         PaymentRecordEntity created = new PaymentRecordEntity();
@@ -442,6 +452,8 @@ public class PaymentTxService {
         RefundRecordEntity existing = refundRecordMapper.findByAftersaleNoForUpdate(aftersaleNo);
         PaymentRecordEntity payment = paymentRecordMapper.findByOrderNo(orderNo);
         if (existing != null && RefundRecordStatus.SUCCEEDED.name().equals(existing.getStatus())) {
+            aftersaleService.confirmChannelRefund(orderNo, aftersaleNo, existing.getRefundNo(),
+                    toInstant(existing.getRefundedAt()));
             return new PreparedRefund(existing, payment, orderStatus, true);
         }
         if (refundStatus == RefundStatus.REFUNDED) {
@@ -463,6 +475,7 @@ public class PaymentTxService {
                     "Completed order requires return acceptance restock before refund: " + aftersaleNo);
         }
 
+        aftersaleService.requireChannelRefundPending(orderNo, aftersaleNo);
         long refundAmount = order.getPayAmount();
         if (refundAmount <= 0 || refundAmount > payment.getAmount()) {
             throw TradeException.conflict("INVALID_REFUND_AMOUNT",
@@ -529,6 +542,8 @@ public class PaymentTxService {
         }
 
         if (RefundRecordStatus.SUCCEEDED.name().equals(record.getStatus())) {
+            aftersaleService.confirmChannelRefund(order.getOrderNo(), record.getAftersaleNo(), refundNo,
+                    toInstant(record.getRefundedAt()));
             recordCallbackIfPresent(channel, merchantId, callbackEventId, "REFUND", refundNo,
                     channelRefundNo, "IGNORED", nowUtc);
             return new RefundExecutionResult(
@@ -561,6 +576,8 @@ public class PaymentTxService {
             throw TradeException.conflict("ORDER_REFUND_STATE_CONFLICT",
                     "Failed to mark order as refunded: " + order.getOrderNo());
         }
+
+        aftersaleService.confirmChannelRefund(order.getOrderNo(), record.getAftersaleNo(), refundNo, effectiveRefundedAt);
 
         boolean restocked = false;
         if (orderStatus == OrderStatus.PAID) {

@@ -13,6 +13,8 @@ spring:
       port: ${MALL_REDIS_PORT:6379}
 
 mall:
+  payment:
+    default-channel: ${MALL_PAYMENT_DEFAULT_CHANNEL:TEST_PAY}
   catalog:
     cache-key-prefix: "mall:test:sc004:catalog:product:"
   cart:

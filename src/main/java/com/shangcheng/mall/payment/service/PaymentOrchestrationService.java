@@ -77,15 +77,19 @@ public class PaymentOrchestrationService {
     }
 
     public PaymentDtos.PaymentResponse initiatePayment(long userId, String orderNo) {
-        PaymentChannelPort channel = channelRegistry.getDefaultChannel();
+        PaymentChannelPort defaultChannel = channelRegistry.defaultChannel().orElse(null);
         PaymentTxService.PreparedPayment prepared = txService.preparePaymentRequest(
-                userId, orderNo, channel.channelCode(), channel.merchantId(), channel.productCode());
+                userId, orderNo,
+                defaultChannel == null ? null : defaultChannel.channelCode(),
+                defaultChannel == null ? null : defaultChannel.merchantId(),
+                defaultChannel == null ? null : defaultChannel.productCode());
 
         PaymentRecordEntity payment = prepared.payment();
         if (!prepared.needsChannelCreate() && !prepared.needsChannelQuery()) {
             return toResponse(payment, prepared.orderStatus());
         }
 
+        PaymentChannelPort channel = channelRegistry.getRequired(payment.getChannel());
         if (prepared.needsChannelQuery()) {
             return queryAndReconcilePayment(payment, channel);
         }
@@ -214,8 +218,12 @@ public class PaymentOrchestrationService {
         }
 
         PaymentRecordEntity payment = paymentRecordMapper.findByOrderNo(orderNo);
-        if (payment == null || !channelRegistry.supports(payment.getChannel())) {
+        if (payment == null || payment.isMockChannel()) {
             return orderExpiryService.closeExpiredOrder(orderNo);
+        }
+        if (!channelRegistry.supports(payment.getChannel())) {
+            txService.markPaymentVerifying(payment.getPaymentNo(), "Payment channel unavailable", now.plusSeconds(30));
+            return new OrderCloseResult(orderNo, OrderCloseOutcome.PENDING_VERIFICATION, OrderStatus.PENDING_PAYMENT);
         }
 
         PaymentStatus payStatus = PaymentStatus.valueOf(payment.getStatus());
@@ -334,12 +342,9 @@ public class PaymentOrchestrationService {
             throw TradeException.notFound("REFUND_NOT_FOUND", "Refund not found for aftersale: " + aftersaleNo);
         }
         if (RefundRecordStatus.SUCCEEDED.name().equals(record.getStatus())) {
-            TradeOrderEntity order = orderMapper.findByOrderNo(record.getOrderNo());
-            return new RefundExecutionResult(
-                    record.getRefundNo(), record.getAftersaleNo(), record.getOrderNo(), record.getPaymentNo(),
-                    record.getAmount(), record.getCurrency(), RefundRecordStatus.SUCCEEDED,
-                    OrderStatus.valueOf(order.getStatus()), RefundStatus.REFUNDED, false, null,
-                    record.getRefundedAt() == null ? null : record.getRefundedAt().toInstant(ZoneOffset.UTC));
+            return txService.confirmChannelRefundSucceeded(record.getRefundNo(), record.getChannel(),
+                    record.getMerchantId(), record.getChannelRefundNo(), record.getAmount(), record.getCurrency(),
+                    record.getRefundedAt() == null ? null : record.getRefundedAt().toInstant(ZoneOffset.UTC), null);
         }
         PaymentChannelPort channel = channelRegistry.getRequired(record.getChannel());
         ChannelRefundResult queryResult;

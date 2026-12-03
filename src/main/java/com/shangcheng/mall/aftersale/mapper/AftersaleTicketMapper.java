@@ -16,6 +16,9 @@ public interface AftersaleTicketMapper extends BaseMapper<AftersaleTicketEntity>
     @Select("SELECT * FROM aftersale_ticket WHERE aftersale_no = #{aftersaleNo}")
     AftersaleTicketEntity findByAftersaleNo(@Param("aftersaleNo") String aftersaleNo);
 
+    @Select("SELECT * FROM aftersale_ticket WHERE aftersale_no = #{aftersaleNo} FOR UPDATE")
+    AftersaleTicketEntity findByAftersaleNoForUpdate(@Param("aftersaleNo") String aftersaleNo);
+
     @Select("""
             <script>
             SELECT * FROM aftersale_ticket

@@ -14,8 +14,8 @@
 ## 2. 冻结状态与流转语义
 
 - **支付状态（`PaymentStatus`）**：`PENDING` → `VERIFYING`（超时/未知）→ 终态 `SUCCEEDED` / `CLOSED` / `FAILED`。
-- **退款状态（`RefundRecordStatus`）**：`PENDING` → `VERIFYING`（渠道受理中或超时未知，订单保持 `REFUND_PENDING`）→ 终态 `SUCCEEDED`；`FAILED` 可复用原 `refund_no` 重试。
-- **关单结果（`OrderCloseOutcome` / `OrderCloseActionResult`）**：新增 `PENDING_VERIFICATION`。有渠道请求且结果未知时保留待核实并保持库存预占与锁券，待渠道确认关闭后才在同一事务关闭订单并释放库存与券。
+- **退款状态（`RefundRecordStatus`）**：`PENDING` → `VERIFYING`（渠道受理中或超时未知，订单保持 `REFUND_PENDING`）→ 终态 `SUCCEEDED`；`FAILED` 可复用原 `refund_no` 重试。向渠道提交前校验关联工单处于待退款；确认成功时按关联订单和售后单同步工单，与退款、库存和 Outbox 同事务提交。
+- **关单结果（`OrderCloseOutcome` / `OrderCloseActionResult`）**：新增 `PENDING_VERIFICATION`。有渠道请求且结果未知或适配器不可用时保留待核实并保持库存预占与锁券，待渠道确认关闭后才在同一事务关闭订单并释放库存与券。无渠道支付单的本地关单在订单锁内重新核对支付流水。
 - **零实付订单（`payAmount == 0`）**：`POST /api/v1/orders/{orderNo}/payments` 本地直接确认（`channel = ZERO_PAY`、`merchant_id = LOCAL_ZERO_PAY`、`product_code = ZERO_PAY`、`status = SUCCEEDED`），同事务完成库存确认、核销锁券与 `OrderPaid` Outbox，不调用外部渠道。
 - **矛盾结果处置**：订单已 `CLOSED` 后收到已验证渠道成功回调，或金额/币种/商户不符时，通过独立事务（`REQUIRES_NEW`）写入 `payment_exception_record`（如 `PAID_AFTER_CLOSED`、`AMOUNT_MISMATCH`），不篡改已关闭订单或库存。
 
@@ -31,3 +31,7 @@
   - 补偿索引 `idx_refund_status_next_verify(status, next_verify_at)`。
 - `payment_callback_event`：唯一去重键 `uk_payment_callback_dedup(channel, merchant_id, callback_event_id)`（不落敏感凭据或银行卡原文）。
 - `payment_exception_record`：记录 `biz_type`、`order_no`、`biz_no`、`channel`、`merchant_id`、`channel_trade_no`、`reason_code`、`status`、`next_verify_at`。
+
+## 4. 渠道环境隔离
+
+`TEST_PAY` 仅在 `dev` 或 `test` profile 注册并作为这两个环境的默认值。其他环境由部署方显式配置 `mall.payment.default-channel` 并注册相应适配器。无可用默认渠道时，新的非零支付请求返回 `503 PAYMENT_CHANNEL_UNAVAILABLE`。已有请求的查询和重试按已持久化的渠道路由，零实付确认依旧在本地完成。
