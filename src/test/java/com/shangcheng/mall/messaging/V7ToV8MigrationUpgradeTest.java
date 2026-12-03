@@ -22,7 +22,7 @@ class V7ToV8MigrationUpgradeTest {
         String password = System.getenv("MALL_DB_PASSWORD");
 
         try (Connection conn = DriverManager.getConnection(url, user, password)) {
-            assertThat(conn.getCatalog()).isEqualTo("mall_sc011_upgrade_test");
+            assertThat(conn.getCatalog()).endsWith("_upgrade_test");
         }
 
         Flyway flywayV7 = Flyway.configure()

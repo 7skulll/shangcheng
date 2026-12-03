@@ -286,9 +286,9 @@ class MessagingIntegrationTest {
         assertThat(retrying.getStatus()).isEqualTo(OutboxStatus.PENDING.name());
         assertThat(retrying.getRetryCount()).isEqualTo(1);
 
-        // Broker recovers; move next_retry_at to past and relay pending batch
+        // Broker recovers; move next_retry_at to an earlier timestamp so this event is prioritized in the batch
         brokerDown.set(false);
-        retrying.setNextRetryAt(LocalDateTime.ofInstant(Instant.now().minusSeconds(1), ZoneOffset.UTC));
+        retrying.setNextRetryAt(LocalDateTime.ofInstant(Instant.now().minusSeconds(3600), ZoneOffset.UTC));
         outboxEventMapper.updateById(retrying);
 
         int sentCount = outageRelay.relayPendingBatch(Instant.now());
