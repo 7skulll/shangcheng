@@ -4,6 +4,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -43,6 +46,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -50,6 +54,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -91,7 +97,7 @@ class AsyncPointsNotificationIntegrationTest {
     @Autowired
     private MessagingProperties messagingProperties;
 
-    @Autowired
+    @MockitoSpyBean
     private MockNotificationChannel mockNotificationChannel;
 
     @Autowired
@@ -376,6 +382,99 @@ class AsyncPointsNotificationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.succeeded").value(1));
         assertThat(mockNotificationChannel.countSuccessfulSendsForRequestNo(recoveredLog.getRequestNo())).isEqualTo(1L);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "MALL_ROCKETMQ_PROBE", matches = "true")
+    void rocketMqRedeliveryReachesDeadLetterAndAdminReplayRecovers() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc011_mq_dlq_" + suffix, "ADMIN");
+        String group = messagingProperties.getNotificationConsumerGroup();
+        TradeEventConsumer consumer = consumerManager.getConsumer(group);
+        String eventId = "order-paid-broker-dlq-" + suffix;
+        String orderNo = "ORD-BROKER-DLQ-" + suffix;
+        mockNotificationChannel.failAlwaysForEvent(eventId, "Injected broker redelivery test fault");
+
+        Instant now = Instant.now();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                orderOutboxPort.saveOrderPaid(new OrderPaidOutboxCommand(
+                        eventId, orderNo, admin.userId(), 1000L, now, now)));
+        assertThat(outboxRelayService.relaySingle(outboxEventMapper.findByEventId(eventId), now)).isTrue();
+
+        Instant deadline = Instant.now().plusSeconds(60);
+        MqDeadLetterEventEntity dlq = null;
+        while (dlq == null && Instant.now().isBefore(deadline)) {
+            consumer.pollOnce(16);
+            dlq = deadLetterEventMapper.findByGroupAndEventId(group, eventId);
+        }
+        assertThat(dlq).isNotNull();
+        assertThat(dlq.getFailureCount()).isEqualTo(3);
+        assertThat(dlq.getStatus()).isEqualTo(DeadLetterStatus.OPEN.name());
+        String requestNo = NotificationService.buildRequestNo(MockNotificationChannel.CHANNEL_NAME, eventId);
+        NotificationLogEntity failed = notificationLogMapper.findByRequestNo(requestNo);
+        assertThat(failed.getAttemptCount()).isEqualTo(3);
+        assertThat(failed.getStatus()).isEqualTo(NotificationStatus.FAILED.name());
+
+        mockNotificationChannel.clearFaultsForEvent(eventId);
+        mockMvc.perform(post("/api/v1/admin/dead-letters/{id}/replay", dlq.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.eventId").value(eventId))
+                .andExpect(jsonPath("$.status").value("REPLAYED"));
+        assertThat(mockNotificationChannel.countSuccessfulSendsForRequestNo(requestNo)).isEqualTo(1);
+        assertThat(consumedEventMapper.countByGroupAndEventId(group, eventId)).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentAdminReplaysSendOneNotificationForTheSameRequest() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        TokenInfo admin = issueToken("sc011_race_" + suffix, "ADMIN");
+        String group = messagingProperties.getNotificationConsumerGroup();
+        String eventId = "order-paid-replay-race-" + suffix;
+        String orderNo = "ORD-REPLAY-RACE-" + suffix;
+        String payload = objectMapper.writeValueAsString(new OrderPaidEvent(
+                eventId, orderNo, admin.userId(), 1000L, Instant.now(), Instant.now()));
+        String requestNo = NotificationService.buildRequestNo(MockNotificationChannel.CHANNEL_NAME, eventId);
+
+        mockNotificationChannel.failAlwaysForEvent(eventId, "Injected failure before replay");
+        TradeEventConsumer consumer = consumerManager.getConsumer(group);
+        assertThat(consumer.processEvent(eventId, TradeEventTypes.ORDER_PAID, orderNo, payload, 3)).isTrue();
+        mockNotificationChannel.clearFaultsForEvent(eventId);
+        long deadLetterId = deadLetterEventMapper.findByGroupAndEventId(group, eventId).getId();
+
+        CountDownLatch firstSendEntered = new CountDownLatch(1);
+        CountDownLatch bothSendsEntered = new CountDownLatch(2);
+        CountDownLatch releaseChannel = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            firstSendEntered.countDown();
+            bothSendsEntered.countDown();
+            if (!releaseChannel.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release the test notification channel");
+            }
+            return invocation.callRealMethod();
+        }).when(mockNotificationChannel).send(argThat(request -> requestNo.equals(request.requestNo())));
+
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            try {
+                var first = workers.submit(() -> mockMvc.perform(
+                        post("/api/v1/admin/dead-letters/{id}/replay", deadLetterId)
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
+                        .andExpect(status().isOk()).andReturn());
+                assertThat(firstSendEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                var second = workers.submit(() -> mockMvc.perform(
+                        post("/api/v1/admin/dead-letters/{id}/replay", deadLetterId)
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.token()))
+                        .andExpect(status().isOk()).andReturn());
+                bothSendsEntered.await(3, TimeUnit.SECONDS);
+                releaseChannel.countDown();
+                first.get(10, TimeUnit.SECONDS);
+                second.get(10, TimeUnit.SECONDS);
+            } finally {
+                releaseChannel.countDown();
+            }
+        }
+        assertThat(consumedEventMapper.countByGroupAndEventId(group, eventId)).isEqualTo(1);
+        assertThat(mockNotificationChannel.countSuccessfulSendsForRequestNo(requestNo)).isEqualTo(1);
     }
 
     @Test
