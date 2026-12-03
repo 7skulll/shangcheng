@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.shangcheng.mall.governance.config.GovernanceProperties;
+import com.shangcheng.mall.governance.lock.DistributedLockExecutor;
 import com.shangcheng.mall.order.config.TradeProperties;
 import com.shangcheng.mall.order.domain.OrderStatus;
 import com.shangcheng.mall.order.domain.RefundStatus;
@@ -48,6 +50,8 @@ public class OrderApplicationService {
     private final CartCheckoutPort cartCheckoutPort;
     private final OrderAddressReader orderAddressReader;
     private final TradeProperties tradeProperties;
+    private final DistributedLockExecutor lockExecutor;
+    private final GovernanceProperties governanceProperties;
     private final Clock clock;
 
     public OrderApplicationService(TradeOrderMapper orderMapper,
@@ -57,6 +61,8 @@ public class OrderApplicationService {
                                    CartCheckoutPort cartCheckoutPort,
                                    OrderAddressReader orderAddressReader,
                                    TradeProperties tradeProperties,
+                                   DistributedLockExecutor lockExecutor,
+                                   GovernanceProperties governanceProperties,
                                    Clock clock) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
@@ -65,6 +71,8 @@ public class OrderApplicationService {
         this.cartCheckoutPort = cartCheckoutPort;
         this.orderAddressReader = orderAddressReader;
         this.tradeProperties = tradeProperties;
+        this.lockExecutor = lockExecutor;
+        this.governanceProperties = governanceProperties;
         this.clock = clock;
     }
 
@@ -106,9 +114,16 @@ public class OrderApplicationService {
 
             Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
             Instant expireAt = now.plus(tradeProperties.getOrderTimeout());
-            created = orderTxService.createOrder(
-                    userId, idempotencyKey, requestHash, sortedItems, snapshots,
-                    couponId, addressSnapshot, now, expireAt);
+            OrderAddressSnapshot finalAddressSnapshot = addressSnapshot;
+            List<String> skuLockKeys = skuIds.stream()
+                    .map(id -> "order:sku:" + id)
+                    .toList();
+            created = lockExecutor.executeWithOrderedLocks(
+                    skuLockKeys,
+                    governanceProperties.getLock().isOrderCreateEnabled(),
+                    () -> orderTxService.createOrder(
+                            userId, idempotencyKey, requestHash, sortedItems, snapshots,
+                            couponId, finalAddressSnapshot, now, expireAt));
         } catch (TradeException | DuplicateKeyException e) {
             // Another request can commit and clear the cart between our first lookup and validation.
             TradeOrderEntity raced = orderMapper.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
