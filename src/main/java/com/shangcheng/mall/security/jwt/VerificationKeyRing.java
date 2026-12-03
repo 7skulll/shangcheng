@@ -3,6 +3,7 @@ package com.shangcheng.mall.security.jwt;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -41,16 +42,23 @@ public class VerificationKeyRing implements JWKSource<SecurityContext> {
     private final List<JWKSource<SecurityContext>> sources;
     private final Map<String, Instant> retireAfterByKid;
     private final Set<String> keyIds;
+    private final Clock clock;
 
     private VerificationKeyRing(List<JWKSource<SecurityContext>> sources,
                                 Map<String, Instant> retireAfterByKid,
-                                Set<String> keyIds) {
+                                Set<String> keyIds,
+                                Clock clock) {
         this.sources = sources;
         this.retireAfterByKid = retireAfterByKid;
         this.keyIds = keyIds;
+        this.clock = clock;
     }
 
     public static VerificationKeyRing from(AuthProperties.Jws jws) {
+        return from(jws, Clock.systemUTC());
+    }
+
+    public static VerificationKeyRing from(AuthProperties.Jws jws, Clock clock) {
         List<JWK> staticKeys = new ArrayList<>();
         List<JWKSource<SecurityContext>> sources = new ArrayList<>();
         Map<String, Instant> retireAfter = new LinkedHashMap<>();
@@ -78,7 +86,8 @@ public class VerificationKeyRing implements JWKSource<SecurityContext> {
         if (sources.isEmpty()) {
             throw new IllegalStateException("mall.auth.jws.keys 至少需要一个可用的验签密钥");
         }
-        return new VerificationKeyRing(List.copyOf(sources), Map.copyOf(retireAfter), Set.copyOf(keyIds));
+        return new VerificationKeyRing(List.copyOf(sources), Map.copyOf(retireAfter), Set.copyOf(keyIds),
+                clock == null ? Clock.systemUTC() : clock);
     }
 
     public Set<String> keyIds() {
@@ -96,10 +105,15 @@ public class VerificationKeyRing implements JWKSource<SecurityContext> {
 
     @Override
     public List<JWK> get(JWKSelector selector, SecurityContext context) throws KeySourceException {
+        Instant now = clock.instant();
         List<JWK> matched = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (JWKSource<SecurityContext> source : sources) {
             for (JWK candidate : source.get(selector, context)) {
+                Instant retiredAt = retireAfter(candidate.getKeyID());
+                if (retiredAt != null && !now.isBefore(retiredAt)) {
+                    continue;
+                }
                 if (seen.add(candidate.toJSONString())) {
                     matched.add(candidate);
                 }

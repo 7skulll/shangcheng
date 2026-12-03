@@ -167,6 +167,17 @@ class JwtVerifierTest {
         assertThatThrownBy(() -> verifier(jws)).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void rejectsRetiredKeyEvenWhenTokenOmitsKidHeader() throws Exception {
+        AuthProperties.Jws jws = defaultJws();
+        AuthProperties.Key retiredKey = publicKey("k-retired", KEY_PAIR);
+        retiredKey.setRetireAfter(NOW.minusSeconds(1));
+        jws.setKeys(new java.util.ArrayList<>(List.of(retiredKey, publicKey("k-active", generateKeyPair()))));
+
+        String tokenWithoutKid = mint(validClaims(), null, KEY_PAIR, JWSAlgorithm.RS256);
+        assertCode(() -> verifier(jws).verify(tokenWithoutKid), "TOKEN_SIGNATURE_INVALID");
+    }
+
     private static void assertCode(Executable executable, String expectedCode) {
         assertThatThrownBy(executable::execute)
                 .isInstanceOf(UserAuthException.class)
@@ -175,7 +186,7 @@ class JwtVerifierTest {
     }
 
     private static JwtVerifier verifier(AuthProperties.Jws jws) {
-        return new JwtVerifier(jws, VerificationKeyRing.from(jws), CLOCK);
+        return new JwtVerifier(jws, VerificationKeyRing.from(jws, CLOCK), CLOCK);
     }
 
     private static AuthProperties.Jws defaultJws() {

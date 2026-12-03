@@ -21,8 +21,8 @@ import org.springframework.context.annotation.Profile;
 public class JwtAuthConfiguration {
 
     @Bean
-    public VerificationKeyRing verificationKeyRing(AuthProperties properties) {
-        return VerificationKeyRing.from(properties.getJws());
+    public VerificationKeyRing verificationKeyRing(AuthProperties properties, Clock clock) {
+        return VerificationKeyRing.from(properties.getJws(), clock);
     }
 
     @Bean

@@ -263,6 +263,38 @@ class ReleaseSecurityIntegrationTest {
         assertThat(context.containsBean("verificationKeyRing")).isTrue();
     }
 
+    @Test
+    void secondExternalSubjectClaimingAlreadyLinkedUserIsRejectedAndAudited() throws Exception {
+        User admin = createUser("ADMIN");
+        // First login binds (ISSUER, "subject-" + admin.id()) -> admin.id()
+        mvc.perform(get("/api/v1/admin/audit-logs")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(token(admin))))
+                .andExpect(status().isOk());
+
+        // Another external subject tries to claim the same mall user id
+        String hijackToken = mint(new JWTClaimsSet.Builder()
+                .issuer(ISSUER)
+                .audience(AUDIENCE)
+                .subject("subject-conflict-" + UUID.randomUUID())
+                .claim("uid", admin.id())
+                .claim("preferred_username", admin.username())
+                .claim("role", "ADMIN")
+                .expirationTime(Date.from(Instant.now().plusSeconds(600)))
+                .build(), KEY_PAIR);
+
+        String reqId = "req-conflict-" + UUID.randomUUID().toString().substring(0, 8);
+        mvc.perform(get("/api/v1/admin/audit-logs")
+                        .header("X-Request-Id", reqId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hijackToken)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("IDENTITY_LINK_CONFLICT"));
+
+        Integer deniedCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM admin_audit_log WHERE request_id = ? AND outcome = 'DENIED' AND error_code = 'IDENTITY_LINK_CONFLICT'",
+                Integer.class, reqId);
+        assertThat(deniedCount).isEqualTo(1);
+    }
+
     private CatalogDtos.CreateProductRequest sampleProduct() {
         String code = "SKU-" + UUID.randomUUID();
         return new CatalogDtos.CreateProductRequest("发布自检商品-" + code, "release smoke",

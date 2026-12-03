@@ -50,7 +50,8 @@ public class IdentityBindingService {
         } catch (DuplicateKeyException ex) {
             Long raced = linkMapper.findUserId(claims.issuer(), claims.subject());
             if (raced == null) {
-                throw ex;
+                throw UserAuthException.unauthorized("IDENTITY_LINK_CONFLICT",
+                        "Mall user is already linked to another external identity");
             }
             return raced;
         }
