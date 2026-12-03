@@ -22,7 +22,8 @@ import com.shangcheng.mall.notification.domain.NotificationStatus;
 import com.shangcheng.mall.notification.mapper.NotificationLogMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -117,8 +118,9 @@ class AsyncGovernanceEndToEndIntegrationTest {
         mockNotificationChannel.reset();
     }
 
-    @Test
-    void integratedRateLimitRedissonLockOutboxPointsAndNotificationFlow() throws Exception {
+    @ParameterizedTest(name = "refund delivered before completion: {0}")
+    @ValueSource(booleans = {false, true})
+    void integratedRateLimitRedissonLockOutboxPointsAndNotificationFlow(boolean refundFirst) throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         TokenInfo admin = issueToken("sc013_adm_" + suffix, "ADMIN");
         TokenInfo buyer = issueToken("sc013_buy_" + suffix, "BUYER");
@@ -133,7 +135,6 @@ class AsyncGovernanceEndToEndIntegrationTest {
             MvcResult orderRes = mockMvc.perform(post("/api/v1/orders")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
                             .header("Idempotency-Key", "sc013-ord-1-" + suffix)
-                            .header("X-Forwarded-For", "10.13.0.1")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"items":[{"skuId":%d,"quantity":1,"cartVersion":%d}],"addressId":%d}
@@ -146,7 +147,6 @@ class AsyncGovernanceEndToEndIntegrationTest {
             mockMvc.perform(post("/api/v1/orders")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
                             .header("Idempotency-Key", "sc013-ord-2-" + suffix)
-                            .header("X-Forwarded-For", "10.13.0.1")
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("""
                                     {"items":[{"skuId":%d,"quantity":1,"cartVersion":%d}],"addressId":%d}
@@ -173,19 +173,21 @@ class AsyncGovernanceEndToEndIntegrationTest {
             OutboxEventEntity paidOutbox = outboxEventMapper.findByEventId(paidEventId);
             OutboxEventEntity completedOutbox = outboxEventMapper.findByEventId(completedEventId);
             assertThat(outboxRelayService.relaySingle(paidOutbox, Instant.now())).isTrue();
-            assertThat(outboxRelayService.relaySingle(completedOutbox, Instant.now())).isTrue();
+            String pointsGroup = messagingProperties.getPointsConsumerGroup();
+            String notificationGroup = messagingProperties.getNotificationConsumerGroup();
+            TradeEventConsumer pointsConsumer = consumerManager.getConsumer(pointsGroup);
+            TradeEventConsumer notifConsumer = consumerManager.getConsumer(notificationGroup);
+            drainUntilConsumed(notifConsumer, notificationGroup, paidEventId);
 
-            TradeEventConsumer pointsConsumer = consumerManager.getConsumer(messagingProperties.getPointsConsumerGroup());
-            TradeEventConsumer notifConsumer = consumerManager.getConsumer(messagingProperties.getNotificationConsumerGroup());
-            drainUntilConsumed(pointsConsumer, messagingProperties.getPointsConsumerGroup(), completedEventId);
-            drainUntilConsumed(notifConsumer, messagingProperties.getNotificationConsumerGroup(), paidEventId);
-            drainUntilConsumed(notifConsumer, messagingProperties.getNotificationConsumerGroup(), completedEventId);
-
-            // 4. Verify points credited (25000 / 100 = 250) and notifications succeeded
-            mockMvc.perform(get("/api/v1/points/account")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.balance").value(250));
+            if (!refundFirst) {
+                assertThat(outboxRelayService.relaySingle(completedOutbox, Instant.now())).isTrue();
+                drainUntilConsumed(pointsConsumer, pointsGroup, completedEventId);
+                drainUntilConsumed(notifConsumer, notificationGroup, completedEventId);
+                mockMvc.perform(get("/api/v1/points/account")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.balance").value(250));
+            }
             NotificationLogEntity paidLog = notificationLogMapper.findByEventIdAndChannel(
                     paidEventId, MockNotificationChannel.CHANNEL_NAME);
             assertThat(paidLog.getStatus()).isEqualTo(NotificationStatus.SUCCEEDED.name());
@@ -218,15 +220,24 @@ class AsyncGovernanceEndToEndIntegrationTest {
             String refundedEventId = "order-refunded-" + aftersaleNo;
             OutboxEventEntity refundedOutbox = outboxEventMapper.findByEventId(refundedEventId);
             assertThat(outboxRelayService.relaySingle(refundedOutbox, Instant.now())).isTrue();
-            drainUntilConsumed(pointsConsumer, messagingProperties.getPointsConsumerGroup(), refundedEventId);
-            drainUntilConsumed(notifConsumer, messagingProperties.getNotificationConsumerGroup(), refundedEventId);
+            drainUntilConsumed(pointsConsumer, pointsGroup, refundedEventId);
+            drainUntilConsumed(notifConsumer, notificationGroup, refundedEventId);
 
-            mockMvc.perform(get("/api/v1/points/account")
+            if (refundFirst) {
+                assertThat(consumedEventMapper.countByGroupAndEventId(pointsGroup, completedEventId)).isZero();
+                assertThat(outboxRelayService.relaySingle(completedOutbox, Instant.now())).isTrue();
+                drainUntilConsumed(pointsConsumer, pointsGroup, completedEventId);
+                drainUntilConsumed(notifConsumer, notificationGroup, completedEventId);
+            }
+
+            var pointsResult = mockMvc.perform(get("/api/v1/points/account")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.balance").value(0))
-                    .andExpect(jsonPath("$.totalEarned").value(250))
-                    .andExpect(jsonPath("$.totalDeducted").value(250));
+                    .andExpect(jsonPath("$.balance").value(0));
+            if (!refundFirst) {
+                pointsResult.andExpect(jsonPath("$.totalEarned").value(250))
+                        .andExpect(jsonPath("$.totalDeducted").value(250));
+            }
             assertThat(notificationLogMapper.findByEventIdAndChannel(
                     refundedEventId, MockNotificationChannel.CHANNEL_NAME).getStatus())
                     .isEqualTo(NotificationStatus.SUCCEEDED.name());
