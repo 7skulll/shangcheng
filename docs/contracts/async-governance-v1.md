@@ -35,8 +35,11 @@
   - 使用 Redis Lua 脚本基于有序集合（ZSET）或原子滑动窗口计数实现，保证检查与计数原子性。
   - 首版保护核心写入口：`POST /api/v1/orders`（下单）、`POST /api/v1/coupons/campaigns/{campaignId}/claim`（领券）。
   - 至少支持用户维度（`userId`）、IP 维度与资源维度（如 `campaignId`）组合配置；超限返回 HTTP `429 Too Many Requests`、错误码 `RATE_LIMITED` 与 `Retry-After` 响应头，且不触达数据库。
+  - 用户维度取认证上下文，未认证请求使用固定匿名桶。IP 维度取 Servlet 容器提供的远端地址，应用默认禁用转发头解析。经反向代理部署时，若需按终端 IP 限流，应由配置了可信代理的容器解析远端地址。
+  - 下单在解析请求体前使用服务端固定的 `orders` 资源桶。领券按与控制器一致的数值转换将 `campaignId` 规范为十进制活动 ID。历史客户端可继续发送已有请求头，限流键只使用上述服务端来源。
   - 可通过配置开关与阈值参数在测试和压测环境灵活调整。
 - **Redisson 分布式锁约束**：
   - 仅在压测验证存在明显锁等待收益的热点竞争点（如热点活动领券、单热点 SKU 下单）按需启用，支持开关降级。
+  - 首版下单和领券 Redisson 锁默认关闭。三轮热点压测显示加锁消除了 InnoDB 行锁等待，同时降低吞吐、提高尾延迟。针对其他流量形态可通过 `mall.governance.lock.order-create-enabled` 和 `mall.governance.lock.coupon-claim-enabled` 单独验证开启效果。
   - **严格加锁边界**：锁获取与释放必须在数据库事务边界之外（外层 `tryLock` → 内层执行 `@Transactional` → 外层 `finally` 校验持有后 `unlock`），严禁在事务未提交前释放锁。
   - 获取锁超时返回明确冲突/限流错误；即使锁过期失效或关闭锁开关，MySQL 条件更新与唯一约束仍必须独立保证零超卖、零超发、零重复领券。

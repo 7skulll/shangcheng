@@ -238,17 +238,26 @@ class RateLimitAndLockIntegrationTest {
 
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b1.token())
-                        .header("X-Forwarded-For", "10.1.0.1"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.1");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b2.token())
-                        .header("X-Forwarded-For", "10.1.0.2"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.2");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
 
         // 3rd request on campA hits resource limit (2) -> 429 and remainingCount stays 3
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campA)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b3.token())
-                        .header("X-Forwarded-For", "10.1.0.3"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.3");
+                            return request;
+                        }))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
                 .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
@@ -258,7 +267,10 @@ class RateLimitAndLockIntegrationTest {
         // Different campaign resource (campB) is unaffected
         mockMvc.perform(post("/api/v1/coupons/campaigns/{id}/claim", campB)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + b3.token())
-                        .header("X-Forwarded-For", "10.1.0.3"))
+                        .with(request -> {
+                            request.setRemoteAddr("10.1.0.3");
+                            return request;
+                        }))
                 .andExpect(status().isCreated());
     }
 
@@ -600,7 +612,10 @@ class RateLimitAndLockIntegrationTest {
         return mockMvc.perform(post("/api/v1/orders")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token())
                 .header("Idempotency-Key", idemKey)
-                .header("X-Forwarded-For", ip)
+                .with(request -> {
+                    request.setRemoteAddr(ip);
+                    return request;
+                })
                 .header("X-RateLimit-Resource", resource)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""

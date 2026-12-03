@@ -105,7 +105,7 @@ public class GovernanceProperties {
 
         private volatile String keyPrefix = "mall:lock:";
         private volatile boolean couponClaimEnabled = false;
-        private volatile boolean orderCreateEnabled = true;
+        private volatile boolean orderCreateEnabled = false;
         private volatile Duration waitTime = Duration.ofMillis(500);
         private volatile Duration leaseTime = Duration.ofSeconds(5);
 

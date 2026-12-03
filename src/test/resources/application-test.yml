@@ -43,6 +43,5 @@ mall:
     lock:
       key-prefix: "mall:test:sc012:lock:"
       coupon-claim-enabled: false
-      order-create-enabled: true
       wait-time: PT2S
       lease-time: PT5S
