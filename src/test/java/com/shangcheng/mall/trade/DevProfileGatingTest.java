@@ -2,9 +2,11 @@ package com.shangcheng.mall.trade;
 
 import java.util.List;
 
+import com.shangcheng.mall.aftersale.web.DevAftersaleRefundController;
 import com.shangcheng.mall.inventory.web.DevInventoryController;
 import com.shangcheng.mall.order.port.CartCheckoutItem;
 import com.shangcheng.mall.order.service.OrderRequestHasher;
+import com.shangcheng.mall.payment.service.MockPaymentService;
 import com.shangcheng.mall.payment.web.DevMockPaymentController;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Profile;
@@ -25,6 +27,18 @@ class DevProfileGatingTest {
         Profile invProfile = DevInventoryController.class.getAnnotation(Profile.class);
         assertNotNull(invProfile);
         assertArrayEquals(new String[] {"dev", "test"}, invProfile.value());
+
+        Profile refundProfile = DevAftersaleRefundController.class.getAnnotation(Profile.class);
+        assertNotNull(refundProfile);
+        assertArrayEquals(new String[] {"dev", "test"}, refundProfile.value());
+    }
+
+    @Test
+    void mockPaymentServiceIsNotWiredInRelease() {
+        // 发布环境没有渠道也要先保证不存在绕过渠道的支付确认路径
+        Profile profile = MockPaymentService.class.getAnnotation(Profile.class);
+        assertNotNull(profile);
+        assertArrayEquals(new String[] {"dev", "test"}, profile.value());
     }
 
     @Test
