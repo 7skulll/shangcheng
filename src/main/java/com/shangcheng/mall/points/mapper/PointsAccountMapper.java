@@ -14,9 +14,10 @@ import org.apache.ibatis.annotations.Update;
 public interface PointsAccountMapper extends BaseMapper<PointsAccountEntity> {
 
     @Insert("""
-            INSERT IGNORE INTO points_account
+            INSERT INTO points_account
             (user_id, balance, total_earned, total_deducted, created_at, updated_at)
             VALUES (#{userId}, 0, 0, 0, #{now}, #{now})
+            ON DUPLICATE KEY UPDATE user_id = user_id
             """)
     int ensureAccount(@Param("userId") long userId, @Param("now") LocalDateTime now);
 

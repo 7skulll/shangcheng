@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -28,9 +29,16 @@ import com.shangcheng.mall.coupon.service.CouponClaimCoordinator;
 import com.shangcheng.mall.governance.config.GovernanceProperties;
 import com.shangcheng.mall.governance.domain.ConcurrencyBusyException;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
+import com.shangcheng.mall.messaging.config.MessagingProperties;
+import com.shangcheng.mall.messaging.mapper.OutboxEventMapper;
+import com.shangcheng.mall.messaging.service.OutboxRelayService;
+import com.shangcheng.mall.messaging.service.TradeEventConsumerManager;
 import com.shangcheng.mall.order.domain.TradeException;
 import com.shangcheng.mall.order.port.CartCheckoutItem;
+import com.shangcheng.mall.order.port.OrderCompletedOutboxCommand;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
 import com.shangcheng.mall.order.service.OrderApplicationService;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,9 +46,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -91,6 +101,24 @@ class HotspotConcurrencyBenchmarkTest {
     @Autowired
     private OrderApplicationService orderApplicationService;
 
+    @Autowired
+    private MessagingProperties messagingProperties;
+
+    @Autowired
+    private TradeEventConsumerManager consumerManager;
+
+    @Autowired
+    private OrderOutboxPort orderOutboxPort;
+
+    @Autowired
+    private OutboxEventMapper outboxEventMapper;
+
+    @Autowired
+    private OutboxRelayService outboxRelayService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
     @Test
     void benchmarkHotCouponClaimAndHotSkuOrderCreate() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -123,6 +151,89 @@ class HotspotConcurrencyBenchmarkTest {
         printRow(orderNoLock);
         printRow(orderWithLock);
         System.out.println("==================================================================\n");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "MALL_ROCKETMQ_PROBE", matches = "true")
+    void benchmarkHotSkuWhilePointsAndNotificationsDrain() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String prefix = "bench-burst-" + suffix + "-";
+        TokenInfo admin = issueToken("bench_mq_admin_" + suffix, "ADMIN");
+        List<Long> users = new ArrayList<>(TOTAL_REQUESTS);
+        for (int i = 0; i < TOTAL_REQUESTS; i++) {
+            long userId = issueToken("bench_mq_" + suffix + "_" + i, "BUYER").userId();
+            users.add(userId);
+            String id = prefix + i;
+            Instant now = Instant.now();
+            transactionTemplate.executeWithoutResult(tx -> orderOutboxPort.saveOrderCompleted(
+                    new OrderCompletedOutboxCommand(id, id, userId, 1000, now, now)));
+            assertThat(outboxRelayService.relaySingle(outboxEventMapper.findByEventId(id), now)).isTrue();
+        }
+
+        String pointsGroup = messagingProperties.getPointsConsumerGroup();
+        String notificationGroup = messagingProperties.getNotificationConsumerGroup();
+        var points = consumerManager.getConsumer(pointsGroup);
+        var notifications = consumerManager.getConsumer(notificationGroup);
+        var hikari = dataSource.unwrap(HikariDataSource.class);
+        var poolStats = hikari.getHikariPoolMXBean();
+        var jdbc = new JdbcTemplate(dataSource);
+        CountDownLatch ready = new CountDownLatch(1);
+        CompletableFuture<Void> startTrade = new CompletableFuture<>();
+        BenchmarkResult trade;
+        long drainMillis;
+        int peakActive = 0;
+        int peakWaiting = 0;
+        int pointsRemaining;
+        int notificationsRemaining;
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            Future<BenchmarkResult> hotspot = worker.submit(() -> runOrderBenchmark(
+                    admin.token(), "OrdMqBurst-" + suffix, users, false, () -> {
+                        ready.countDown();
+                        startTrade.join();
+                    }));
+            try {
+                assertThat(ready.await(15, TimeUnit.SECONDS)).as("hotspot workers ready").isTrue();
+                long started = System.nanoTime();
+                long deadline = started + Duration.ofSeconds(30).toNanos();
+                points.start();
+                notifications.start();
+                do {
+                    peakActive = Math.max(peakActive, poolStats.getActiveConnections());
+                    peakWaiting = Math.max(peakWaiting, poolStats.getThreadsAwaitingConnection());
+                    pointsRemaining = TOTAL_REQUESTS - consumedInBurst(jdbc, pointsGroup, prefix);
+                    notificationsRemaining = TOTAL_REQUESTS - consumedInBurst(jdbc, notificationGroup, prefix);
+                    if (pointsRemaining > 0 && pointsRemaining < TOTAL_REQUESTS
+                            && notificationsRemaining > 0 && notificationsRemaining < TOTAL_REQUESTS) {
+                        startTrade.complete(null);
+                    }
+                    if (pointsRemaining == 0 && notificationsRemaining == 0) {
+                        break;
+                    }
+                    Thread.sleep(50);
+                } while (System.nanoTime() < deadline);
+                drainMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                assertThat(startTrade.isDone()).as("both consumer groups started draining").isTrue();
+                trade = hotspot.get(10, TimeUnit.SECONDS);
+            } finally {
+                startTrade.complete(null);
+                points.stop();
+                notifications.stop();
+                hotspot.cancel(true);
+            }
+        }
+        printRow(trade);
+        System.out.printf("SC013_MQ_BURST perGroup=%d pointsRemaining=%d notificationsRemaining=%d "
+                        + "drainMs=%d activePeak=%d maxPool=%d waitingPeak=%d%n",
+                TOTAL_REQUESTS, pointsRemaining, notificationsRemaining, drainMillis, peakActive,
+                hikari.getMaximumPoolSize(), peakWaiting);
+        assertThat(pointsRemaining).isZero();
+        assertThat(notificationsRemaining).isZero();
+    }
+
+    private static int consumedInBurst(JdbcTemplate jdbc, String group, String prefix) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM mq_consumed_event WHERE consumer_group = ? AND event_id LIKE ?",
+                Integer.class, group, prefix + "%");
     }
 
     private BenchmarkResult runCouponBenchmark(String adminToken, String name, List<Long> userIds, boolean useLock) throws Exception {
@@ -187,6 +298,11 @@ class HotspotConcurrencyBenchmarkTest {
     }
 
     private BenchmarkResult runOrderBenchmark(String adminToken, String name, List<Long> userIds, boolean useLock) throws Exception {
+        return runOrderBenchmark(adminToken, name, userIds, useLock, () -> {});
+    }
+
+    private BenchmarkResult runOrderBenchmark(String adminToken, String name, List<Long> userIds,
+                                              boolean useLock, Runnable onStart) throws Exception {
         long skuId = createPublishedSku(adminToken, name, 2000L);
         inventoryService.initializeInventory(skuId, HOT_QUOTA);
         long[] versions = new long[TOTAL_REQUESTS];
@@ -238,7 +354,8 @@ class HotspotConcurrencyBenchmarkTest {
                     return null;
                 }));
             }
-            ready.await(10, TimeUnit.SECONDS);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            onStart.run();
             startWall = System.nanoTime();
             start.countDown();
             for (Future<?> f : futures) {

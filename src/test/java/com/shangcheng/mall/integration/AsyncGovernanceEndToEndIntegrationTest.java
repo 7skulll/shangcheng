@@ -22,9 +22,9 @@ import com.shangcheng.mall.notification.domain.NotificationStatus;
 import com.shangcheng.mall.notification.mapper.NotificationLogMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -230,14 +230,13 @@ class AsyncGovernanceEndToEndIntegrationTest {
                 drainUntilConsumed(notifConsumer, notificationGroup, completedEventId);
             }
 
-            var pointsResult = mockMvc.perform(get("/api/v1/points/account")
+            long expectedEarnedAndDeducted = refundFirst ? 0 : 250;
+            mockMvc.perform(get("/api/v1/points/account")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + buyer.token()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.balance").value(0));
-            if (!refundFirst) {
-                pointsResult.andExpect(jsonPath("$.totalEarned").value(250))
-                        .andExpect(jsonPath("$.totalDeducted").value(250));
-            }
+                    .andExpect(jsonPath("$.balance").value(0))
+                    .andExpect(jsonPath("$.totalEarned").value(expectedEarnedAndDeducted))
+                    .andExpect(jsonPath("$.totalDeducted").value(expectedEarnedAndDeducted));
             assertThat(notificationLogMapper.findByEventIdAndChannel(
                     refundedEventId, MockNotificationChannel.CHANNEL_NAME).getStatus())
                     .isEqualTo(NotificationStatus.SUCCEEDED.name());

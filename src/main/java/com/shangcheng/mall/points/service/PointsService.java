@@ -47,9 +47,10 @@ public class PointsService {
             return false;
         }
 
-        long earned = Math.max(0L, event.payAmount() / 100L);
-        accountMapper.ensureAccount(event.userId(), nowUtc);
-        PointsAccountEntity account = accountMapper.findByUserIdForUpdate(event.userId());
+        PointsAccountEntity account = lockAccount(event.userId(), nowUtc);
+        boolean alreadyRefunded = ledgerMapper.findByOrderNoAndChangeType(
+                event.orderNo(), PointsChangeType.DEDUCT_ORDER_REFUNDED.name()) != null;
+        long earned = alreadyRefunded ? 0L : Math.max(0L, event.payAmount() / 100L);
         if (earned > 0) {
             accountMapper.credit(event.userId(), earned, nowUtc);
         }
@@ -62,7 +63,9 @@ public class PointsService {
         ledger.setChangeType(PointsChangeType.EARN_ORDER_COMPLETED.name());
         ledger.setPointsDelta(earned);
         ledger.setBalanceAfter(balanceAfter);
-        ledger.setRemark("Order completed points earned: " + event.orderNo());
+        ledger.setRemark(alreadyRefunded
+                ? "Order completed after refund consumption: " + event.orderNo()
+                : "Order completed points earned: " + event.orderNo());
         ledger.setCreatedAt(nowUtc);
         ledgerMapper.insert(ledger);
         return true;
@@ -81,14 +84,13 @@ public class PointsService {
             return false;
         }
 
+        PointsAccountEntity account = lockAccount(event.userId(), nowUtc);
         PointsLedgerEntity earnedLedger = ledgerMapper.findByOrderNoAndChangeType(
                 event.orderNo(), PointsChangeType.EARN_ORDER_COMPLETED.name());
         long earnedForOrder = (earnedLedger == null || earnedLedger.getPointsDelta() == null)
                 ? 0L
                 : Math.max(0L, earnedLedger.getPointsDelta());
 
-        accountMapper.ensureAccount(event.userId(), nowUtc);
-        PointsAccountEntity account = accountMapper.findByUserIdForUpdate(event.userId());
         long currentBalance = Math.max(0L, account.getBalance());
         long deduct = Math.min(earnedForOrder, currentBalance);
         if (deduct > 0) {
@@ -110,6 +112,12 @@ public class PointsService {
         ledger.setCreatedAt(nowUtc);
         ledgerMapper.insert(ledger);
         return true;
+    }
+
+    private PointsAccountEntity lockAccount(long userId, LocalDateTime nowUtc) {
+        // Serialize both handlers before their first ledger read.
+        accountMapper.ensureAccount(userId, nowUtc);
+        return accountMapper.findByUserIdForUpdate(userId);
     }
 
     @Transactional(readOnly = true)

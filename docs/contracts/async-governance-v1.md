@@ -17,7 +17,7 @@
 ## 2. 积分、通知与死信治理
 
 - **积分模块**：
-  - 独立消费组（如 `mall_points_group`）订阅 `OrderCompleted`（按 `payAmount / 100` 向下取整入账积分，至少为 0）与 `OrderRefunded`（扣回对应订单已入账的积分，若该订单尚未入账则按 0 处理，账户余额不得为负）。
+  - 独立消费组（如 `mall_points_group`）订阅 `OrderCompleted`（按 `payAmount / 100` 向下取整入账积分，至少为 0）与 `OrderRefunded`（扣回对应订单已入账的积分，若该订单尚未入账则记录扣回 0 分，迟到的签收事件记录入账 0 分，账户余额不得为负）。签收与退款消费在同一个积分账户锁下读取订单流水并更新余额。
   - 消费幂等以 `mq_consumed_event(consumer_group, event_id)` 唯一键与积分账户/流水更新同事务，事务提交后才 `ack`。
   - 买家可查询本人积分余额与明细，校验资源归属。
 - **通知模块**：
