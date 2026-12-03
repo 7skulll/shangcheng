@@ -30,6 +30,8 @@ import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.domain.TradeOrderItemEntity;
 import com.shangcheng.mall.order.mapper.TradeOrderItemMapper;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
+import com.shangcheng.mall.order.port.OrderOutboxPort;
+import com.shangcheng.mall.order.port.OrderRefundedOutboxCommand;
 import com.shangcheng.mall.payment.domain.PaymentRecordEntity;
 import com.shangcheng.mall.payment.domain.RefundRecordEntity;
 import com.shangcheng.mall.payment.domain.RefundRecordStatus;
@@ -51,6 +53,7 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
     private final PaymentRecordMapper paymentRecordMapper;
     private final RefundRecordMapper refundRecordMapper;
     private final InventoryApplicationService inventoryService;
+    private final OrderOutboxPort outboxPort;
     private final Clock clock;
 
     public OrderAftersaleTradeServiceImpl(TradeOrderMapper orderMapper,
@@ -58,12 +61,14 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
                                           PaymentRecordMapper paymentRecordMapper,
                                           RefundRecordMapper refundRecordMapper,
                                           InventoryApplicationService inventoryService,
+                                          OrderOutboxPort outboxPort,
                                           Clock clock) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.paymentRecordMapper = paymentRecordMapper;
         this.refundRecordMapper = refundRecordMapper;
         this.inventoryService = inventoryService;
+        this.outboxPort = outboxPort;
         this.clock = clock;
     }
 
@@ -392,6 +397,15 @@ public class OrderAftersaleTradeServiceImpl implements OrderAftersaleTradeServic
             restocked = inventoryService.restockForAftersale(
                     aftersaleNo, InventoryActionType.REFUND_RESTOCK, skuQuantities, now);
         }
+
+        outboxPort.saveOrderRefunded(new OrderRefundedOutboxCommand(
+                "order-refunded-" + aftersaleNo,
+                orderNo,
+                aftersaleNo,
+                order.getUserId(),
+                refundAmount,
+                now,
+                now));
 
         return new RefundExecutionResult(
                 record.getRefundNo(),

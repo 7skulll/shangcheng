@@ -2,6 +2,7 @@ package com.shangcheng.mall.coupon.web;
 
 import java.util.List;
 
+import com.shangcheng.mall.coupon.service.CouponClaimCoordinator;
 import com.shangcheng.mall.coupon.service.CouponService;
 import com.shangcheng.mall.user.api.AuthContext;
 import org.springframework.http.HttpStatus;
@@ -17,10 +18,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class CouponController {
 
     private final CouponService couponService;
+    private final CouponClaimCoordinator claimCoordinator;
     private final AuthContext authContext;
 
-    public CouponController(CouponService couponService, AuthContext authContext) {
+    public CouponController(CouponService couponService,
+                            CouponClaimCoordinator claimCoordinator,
+                            AuthContext authContext) {
         this.couponService = couponService;
+        this.claimCoordinator = claimCoordinator;
         this.authContext = authContext;
     }
 
@@ -33,7 +38,7 @@ public class CouponController {
     @ResponseStatus(HttpStatus.CREATED)
     public CouponDtos.UserCouponResponse claimCoupon(@PathVariable long campaignId) {
         long userId = authContext.requireCurrentUserId();
-        return couponService.claimCoupon(userId, campaignId);
+        return claimCoordinator.claimCoupon(userId, campaignId);
     }
 
     @GetMapping("/my")

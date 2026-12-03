@@ -26,3 +26,23 @@ mall:
     scan-batch-size: 2
     consumer-await-duration: PT2S
     consumer-invisible-duration: PT15S
+  governance:
+    rate-limit:
+      enabled: true
+      key-prefix: "mall:test:sc012:ratelimit:"
+      order-create:
+        window: PT60S
+        user-limit: 1000
+        ip-limit: 2000
+        resource-limit: 5000
+      coupon-claim:
+        window: PT60S
+        user-limit: 1000
+        ip-limit: 2000
+        resource-limit: 5000
+    lock:
+      key-prefix: "mall:test:sc012:lock:"
+      coupon-claim-enabled: false
+      order-create-enabled: true
+      wait-time: PT2S
+      lease-time: PT5S
