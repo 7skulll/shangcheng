@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { couponApi } from '../../shared/api/endpoints'
 import { StatusBadge } from '../../shared/components/StatusBadge'
 import { EmptyState } from '../../shared/components/ui/EmptyState'
@@ -12,6 +12,7 @@ import { formatDateTime, formatFen } from '../../shared/utils/format'
 export function CouponsPage() {
   const session = useAuthStore((s) => s.session)
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
 
   const campaignsQuery = useQuery({
     queryKey: ['coupons', 'campaigns'],
@@ -130,11 +131,18 @@ export function CouponsPage() {
                       </span>
                       <button
                         type="button"
-                        disabled={!session || soldOut || claimMutation.isPending}
-                        onClick={() => claimMutation.mutate(c.campaignId)}
+                        disabled={soldOut || claimMutation.isPending}
+                        onClick={() => {
+                          if (!session) {
+                            toast.info('请先登录后领取优惠券')
+                            navigate('/login', { state: { from: '/shop/coupons' } })
+                            return
+                          }
+                          claimMutation.mutate(c.campaignId)
+                        }}
                         className="rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
                       >
-                        {!session ? '请先登录买家' : soldOut ? '已领完' : '立即领取'}
+                        {soldOut ? '已领完' : '立即领取'}
                       </button>
                     </div>
                   </div>
@@ -158,8 +166,15 @@ export function CouponsPage() {
         </div>
 
         {!session ? (
-          <div className="rounded-2xl border border-border-warm bg-surface p-6 text-sm text-ink-secondary shadow-card">
-            请先点击顶部「买家 (buyer_demo)」登录后查看已领取的优惠券。
+          <div className="rounded-2xl border border-border-warm bg-surface p-6 text-sm text-ink-secondary shadow-card flex flex-wrap items-center justify-between gap-3">
+            <span>登录后即可查看您已领取的优惠券与有效期。</span>
+            <Link
+              to="/login"
+              state={{ from: '/shop/coupons' }}
+              className="rounded-full bg-brand hover:bg-brand-hover px-4 py-1.5 text-xs font-semibold text-white"
+            >
+              立即登录
+            </Link>
           </div>
         ) : myCouponsQuery.isLoading ? (
           <ListCardSkeleton rows={2} />

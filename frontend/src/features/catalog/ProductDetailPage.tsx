@@ -12,7 +12,7 @@ import {
   Star,
   Truck,
 } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { cartApi, catalogApi, inventoryApi } from '../../shared/api/endpoints'
 import { StatusBadge } from '../../shared/components/StatusBadge'
 import { EmptyState } from '../../shared/components/ui/EmptyState'
@@ -27,6 +27,7 @@ export function ProductDetailPage() {
   const numericId = Number(productId)
   const session = useAuthStore((s) => s.session)
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
 
   const [selectedSkuId, setSelectedSkuId] = useState<number | null>(null)
   const [quantity, setQuantity] = useState(1)
@@ -250,18 +251,23 @@ export function ProductDetailPage() {
 
               <button
                 type="button"
-                disabled={!session || addMutation.isPending || activeStock === 0 || !activeSku}
-                onClick={() => addMutation.mutate()}
+                disabled={addMutation.isPending || activeStock === 0 || !activeSku}
+                onClick={() => {
+                  if (!session) {
+                    toast.info('请先登录后加入购物车')
+                    navigate('/login', { state: { from: `/shop/products/${product.productId}` } })
+                    return
+                  }
+                  addMutation.mutate()
+                }}
                 className="flex-1 min-w-44 inline-flex items-center justify-center gap-2 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 px-6 py-3 text-sm font-semibold text-white shadow-xs cursor-pointer"
               >
                 <ShoppingCart className="w-4 h-4" />
-                {!session
-                  ? '请先切换买家身份'
-                  : activeStock === 0
-                    ? '当前规格已售罄'
-                    : addMutation.isPending
-                      ? '正在加入...'
-                      : '加入购物车'}
+                {activeStock === 0
+                  ? '当前规格已售罄'
+                  : addMutation.isPending
+                    ? '正在加入...'
+                    : '加入购物车'}
               </button>
 
               <Link

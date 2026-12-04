@@ -1,6 +1,8 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 import { AdminLayout } from './layouts/AdminLayout'
 import { StoreLayout } from './layouts/StoreLayout'
+import { LoginPage } from '../features/auth/LoginPage'
+import { RegisterPage } from '../features/auth/RegisterPage'
 import { ShopHomePage } from '../features/catalog/ShopHomePage'
 import { ProductDetailPage } from '../features/catalog/ProductDetailPage'
 import { CartPage } from '../features/cart/CartPage'
@@ -24,6 +26,14 @@ export const router = createBrowserRouter([
   {
     path: '/',
     element: <Navigate to="/shop" replace />,
+  },
+  {
+    path: '/login',
+    element: <LoginPage />,
+  },
+  {
+    path: '/register',
+    element: <RegisterPage />,
   },
   {
     path: '/shop',

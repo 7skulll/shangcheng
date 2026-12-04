@@ -70,7 +70,7 @@ export function OrderDetailPage() {
       aftersaleApi.apply({
         orderNo,
         type,
-        reason: aftersaleReason.trim() || '买家申请售后演示',
+        reason: aftersaleReason.trim() || '买家申请售后',
       }),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['order', orderNo] })
@@ -171,7 +171,7 @@ export function OrderDetailPage() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-brand hover:bg-brand-hover px-5 py-2.5 text-sm font-semibold text-white shadow-xs"
               >
                 <CreditCard className="w-4 h-4" />
-                前往演示收银台
+                立即支付
               </Link>
             )}
             {order.status === 'SHIPPED' && (

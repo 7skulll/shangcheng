@@ -1,7 +1,10 @@
 package com.shangcheng.mall.user.dev;
 
 import java.io.IOException;
+import java.util.Optional;
 
+import com.shangcheng.mall.user.api.AuthenticatedUser;
+import com.shangcheng.mall.user.auth.UserSessionService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,10 +21,14 @@ public class DevAuthFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final DevAuthTokenService tokenService;
+    private final UserSessionService sessionService;
     private final DevAuthContext authContext;
 
-    public DevAuthFilter(DevAuthTokenService tokenService, DevAuthContext authContext) {
+    public DevAuthFilter(DevAuthTokenService tokenService,
+                         UserSessionService sessionService,
+                         DevAuthContext authContext) {
         this.tokenService = tokenService;
+        this.sessionService = sessionService;
         this.authContext = authContext;
     }
 
@@ -33,7 +40,9 @@ public class DevAuthFilter extends OncePerRequestFilter {
             String header = request.getHeader(HttpHeaders.AUTHORIZATION);
             if (header != null && header.startsWith(BEARER_PREFIX)) {
                 String token = header.substring(BEARER_PREFIX.length()).trim();
-                tokenService.resolveToken(token).ifPresent(authContext::setCurrentUser);
+                Optional<AuthenticatedUser> resolved = tokenService.resolveToken(token)
+                        .or(() -> sessionService.resolveSession(token));
+                resolved.ifPresent(authContext::setCurrentUser);
             }
             filterChain.doFilter(request, response);
         } finally {

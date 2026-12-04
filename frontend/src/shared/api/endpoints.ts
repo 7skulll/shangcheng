@@ -26,13 +26,29 @@ import type {
 } from './types'
 
 export const authApi = {
+  register: (username: string, password: string, nickname?: string) =>
+    apiRequest<AuthTokenResponse>('/api/v1/auth/register', {
+      method: 'POST',
+      body: { username, password, nickname: nickname?.trim() || undefined },
+      skipAuth: true,
+    }),
+  login: (username: string, password: string) =>
+    apiRequest<AuthTokenResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      skipAuth: true,
+    }),
+  logout: () =>
+    apiRequest<{ loggedOut: boolean }>('/api/v1/auth/logout', {
+      method: 'POST',
+    }),
+  me: () => apiRequest<AuthMeResponse>('/api/v1/auth/me'),
   devLogin: (username: string, role: UserRole) =>
     apiRequest<AuthTokenResponse>('/api/v1/dev/auth/token', {
       method: 'POST',
       body: { username, role },
       skipAuth: true,
     }),
-  me: () => apiRequest<AuthMeResponse>('/api/v1/dev/auth/me'),
 }
 
 export const catalogApi = {

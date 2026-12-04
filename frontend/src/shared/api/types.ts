@@ -8,6 +8,7 @@ export interface AuthTokenResponse {
 export interface AuthMeResponse {
   userId: number
   username: string
+  nickname?: string
   role: UserRole
 }
 

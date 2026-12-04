@@ -14,8 +14,8 @@ import { formatFen } from '../../shared/utils/format'
 const CHECKOUT_STEPS = [
   { label: '购物车', hint: '确认商品与数量' },
   { label: '确认订单', hint: '地址与满减券' },
-  { label: '收银台支付', hint: '演示渠道付款' },
-  { label: '完成交易', hint: '实扣库存发积分' },
+  { label: '收银台支付', hint: '在线安全支付' },
+  { label: '完成交易', hint: '发货并累计积分' },
 ]
 
 export function CartPage() {

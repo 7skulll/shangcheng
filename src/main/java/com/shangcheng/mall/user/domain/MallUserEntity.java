@@ -14,6 +14,8 @@ public class MallUserEntity {
     private String username;
     private String role;
     private String status;
+    private String passwordHash;
+    private String nickname;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -47,6 +49,22 @@ public class MallUserEntity {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getPasswordHash() {
+        return passwordHash;
+    }
+
+    public void setPasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
+    public String getNickname() {
+        return nickname;
+    }
+
+    public void setNickname(String nickname) {
+        this.nickname = nickname;
     }
 
     public LocalDateTime getCreatedAt() {

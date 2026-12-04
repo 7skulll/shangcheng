@@ -12,7 +12,7 @@ import {
   Ticket,
   Truck,
 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { cartApi, catalogApi, inventoryApi } from '../../shared/api/endpoints'
 import { EmptyState } from '../../shared/components/ui/EmptyState'
 import { ProductVisual } from '../../shared/components/ui/ProductVisual'
@@ -26,6 +26,7 @@ type SortKey = 'default' | 'price_asc' | 'price_desc'
 export function ShopHomePage() {
   const session = useAuthStore((s) => s.session)
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const [keyword, setKeyword] = useState('')
   const [sortBy, setSortBy] = useState<SortKey>('default')
   const [selectedSkuByProduct, setSelectedSkuByProduct] = useState<Record<number, number>>({})
@@ -328,14 +329,19 @@ export function ShopHomePage() {
                       {activeSku && (
                         <button
                           type="button"
-                          disabled={!session || quickAddMutation.isPending || soldOut}
-                          title={!session ? '请先在顶部切换买家身份' : '加入购物车'}
-                          onClick={() =>
+                          disabled={quickAddMutation.isPending || soldOut}
+                          title={soldOut ? '当前规格已售罄' : '加入购物车'}
+                          onClick={() => {
+                            if (!session) {
+                              toast.info('请先登录后加入购物车')
+                              navigate('/login', { state: { from: '/shop' } })
+                              return
+                            }
                             quickAddMutation.mutate({
                               skuId: activeSku.skuId,
                               label: `${product.name} · ${activeSku.skuName}`,
                             })
-                          }
+                          }}
                           className="inline-flex items-center gap-1.5 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 px-3.5 py-2 text-xs font-semibold text-white shadow-xs cursor-pointer"
                         >
                           <ShoppingCart className="w-3.5 h-3.5" />

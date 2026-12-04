@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { FormEvent, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
@@ -6,13 +6,14 @@ import {
   ExternalLink,
   FileSpreadsheet,
   LayoutDashboard,
+  Lock,
+  LogOut,
   Menu,
   RotateCcw,
-  ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Ticket,
   Truck,
+  User,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -21,7 +22,6 @@ import { authApi } from '../../shared/api/endpoints'
 import { ToastViewport } from '../../shared/components/ui/ToastViewport'
 import { useAuthStore } from '../../shared/store/authStore'
 import { toast } from '../../shared/store/toastStore'
-import { DemoRoleBar } from './DemoRoleBar'
 
 interface AdminNavItem {
   to: string
@@ -59,29 +59,55 @@ const navGroups: { title: string; items: AdminNavItem[] }[] = [
 const allNavItems = navGroups.flatMap((g) => g.items)
 
 export function AdminLayout() {
-  const { session, setSession } = useAuthStore()
+  const { session, setSession, clearSession } = useAuthStore()
   const queryClient = useQueryClient()
   const location = useLocation()
   const [drawerOpen, setDrawerOpen] = useState(false)
+
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [loginError, setLoginError] = useState<string | null>(null)
 
   const currentNav =
     allNavItems.find((item) =>
       item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
     ) ?? allNavItems[0]
 
-  const handleQuickAdminLogin = async () => {
+  const handleAdminLogin = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!username.trim() || !password) {
+      setLoginError('请输入管理员账号与密码')
+      return
+    }
     setBusy(true)
+    setLoginError(null)
     try {
-      const res = await authApi.devLogin('admin_demo', 'ADMIN')
+      const res = await authApi.login(username.trim(), password)
+      if (res.user.role !== 'ADMIN') {
+        setLoginError('该账号无管理员权限，请使用管理员账号登录')
+        return
+      }
       setSession({ token: res.token, ...res.user })
       queryClient.clear()
-      toast.success('已切换为演示管理员（admin_demo）')
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '登录失败')
+      setPassword('')
+      toast.success(`欢迎进入管理台，${res.user.nickname || res.user.username}`)
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : '管理员登录失败')
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout()
+    } catch {
+      // ignore
+    }
+    clearSession()
+    queryClient.clear()
+    toast.info('已退出管理台')
   }
 
   const sidebarContent = (
@@ -134,22 +160,30 @@ export function AdminLayout() {
         ))}
       </nav>
 
-      <div className="p-3 border-t border-slate-800/80">
+      <div className="p-3 border-t border-slate-800/80 space-y-2">
         <Link
           to="/shop"
-          className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-xs font-medium text-slate-300 hover:text-white transition"
+          className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-xs font-medium text-slate-300 hover:text-white transition"
         >
-          <span>前往买家商城</span>
+          <span>前往商城前台</span>
           <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
         </Link>
+        {session?.role === 'ADMIN' && (
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-rose-300 hover:bg-slate-800/70 transition cursor-pointer"
+          >
+            <span>退出登录</span>
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     </div>
   )
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F6F9] text-slate-900">
-      <DemoRoleBar />
-
       <div className="flex-1 flex min-h-0">
         {/* Desktop Dark Sidebar */}
         <aside className="w-60 shrink-0 bg-[#0F172A] text-slate-200 hidden md:flex flex-col border-r border-slate-800">
@@ -189,36 +223,76 @@ export function AdminLayout() {
             </div>
 
             {session?.role === 'ADMIN' && (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200/80 px-3 py-1 text-xs font-medium text-indigo-700">
+              <div className="inline-flex items-center gap-2 rounded-full bg-indigo-50 border border-indigo-200/80 px-3 py-1 text-xs font-medium text-indigo-700">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                {session.username}
+                {session.nickname || session.username}
               </div>
             )}
           </header>
 
           <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto animate-fade-in-up">
             {session?.role !== 'ADMIN' ? (
-              <div className="max-w-lg mx-auto my-10 rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-xs">
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
-                  <ShieldAlert className="w-6 h-6" />
+              <div className="max-w-md mx-auto my-10 rounded-3xl border border-slate-200 bg-white p-8 shadow-sm space-y-6">
+                <div className="text-center space-y-2">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <h2 className="text-xl font-bold text-slate-900">管理员登录</h2>
+                  <p className="text-xs text-slate-500">
+                    {session
+                      ? `当前账号 (${session.username}) 为普通买家，请使用管理员账号登录`
+                      : '请输入管理员账号和密码进入运营管理台'}
+                  </p>
                 </div>
-                <h2 className="text-lg font-bold text-slate-900">需要管理员身份</h2>
-                <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-                  运营管理台受角色权限保护，请一键切换为演示管理员{' '}
-                  <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                    admin_demo
-                  </code>{' '}
-                  继续操作。
-                </p>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleQuickAdminLogin}
-                  className="mt-6 inline-flex items-center gap-2 rounded-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white shadow-xs cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {busy ? '正在获取管理员令牌...' : '一键登录管理员 (admin_demo)'}
-                </button>
+
+                {loginError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                    {loginError}
+                  </div>
+                )}
+
+                <form onSubmit={handleAdminLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">管理员账号</label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        autoComplete="username"
+                        placeholder="请输入管理员用户名"
+                        className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1.5">密码</label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        autoComplete="current-password"
+                        placeholder="请输入管理员密码"
+                        className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 py-2.5 text-sm font-semibold text-white shadow-xs cursor-pointer"
+                  >
+                    {busy ? '登录中...' : '登录运营管理台'}
+                  </button>
+                </form>
+
+                <div className="text-center pt-1">
+                  <Link to="/shop" className="text-xs text-slate-400 hover:text-slate-700">
+                    ← 返回商城首页
+                  </Link>
+                </div>
               </div>
             ) : (
               <Outlet />

@@ -6,6 +6,7 @@ export interface AuthSession {
   token: string
   userId: number
   username: string
+  nickname?: string
   role: UserRole
 }
 

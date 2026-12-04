@@ -24,8 +24,8 @@ import { formatDateTime, formatFen } from '../../shared/utils/format'
 const CHECKOUT_STEPS = [
   { label: '购物车', hint: '确认商品与数量' },
   { label: '确认订单', hint: '地址与满减券' },
-  { label: '收银台支付', hint: '演示渠道付款' },
-  { label: '完成交易', hint: '实扣库存发积分' },
+  { label: '收银台支付', hint: '在线安全支付' },
+  { label: '完成交易', hint: '发货并累计积分' },
 ]
 
 export function DemoCashierPage() {
@@ -131,9 +131,9 @@ export function DemoCashierPage() {
         {/* Header & Payable Amount */}
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border-subtle pb-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 px-3 py-0.5 text-xs font-medium">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 px-3 py-0.5 text-xs font-medium">
               <ShieldCheck className="w-3.5 h-3.5" />
-              演示收银台 ({payment?.channel ?? 'TEST_PAY'}) · 无真实资金扣款
+              尚城安全收银台 · 加密通道保护
             </div>
             <h1 className="text-2xl font-bold text-ink">订单收银台</h1>
             {order?.expireAt && !isPaid && (
@@ -213,7 +213,7 @@ export function DemoCashierPage() {
                 className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 py-3.5 px-6 text-sm font-semibold text-white shadow-xs cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                {confirmMutation.isPending ? '正在确认支付...' : '确认支付（模拟成功并触发签名回调）'}
+                {confirmMutation.isPending ? '正在完成支付...' : '立即支付'}
               </button>
 
               <button
@@ -223,11 +223,11 @@ export function DemoCashierPage() {
                 className="inline-flex items-center justify-center gap-1.5 rounded-full border border-border-warm bg-surface hover:bg-surface-muted py-3.5 px-5 text-sm font-medium text-ink cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 ${activeQueryMutation.isPending ? 'animate-spin' : ''}`} />
-                主动查单
+                同步支付结果
               </button>
             </div>
 
-            {/* Collapsible Demo / Fault-Injection Controls */}
+            {/* Collapsible Diagnostics */}
             <div className="rounded-2xl border border-border-warm bg-surface-muted/40 overflow-hidden">
               <button
                 type="button"
@@ -235,8 +235,8 @@ export function DemoCashierPage() {
                 className="w-full px-4 py-3 flex items-center justify-between text-xs font-medium text-ink-secondary hover:text-ink cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <FlaskConical className="w-3.5 h-3.5 text-amber-600" />
-                  异常与对账演练工具（模拟失败 / 漏回调 / 后端独立收银台）
+                  <FlaskConical className="w-3.5 h-3.5 text-ink-muted" />
+                  支付通道状态诊断与测试选项
                 </span>
                 <ChevronDown
                   className={`w-4 h-4 transition-transform ${showLabTools ? 'rotate-180' : ''}`}
