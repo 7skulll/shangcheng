@@ -30,4 +30,4 @@
 
 ## 超时事件
 
-事件类型为 `OrderExpiryRequested`，包含 `eventId`、`orderNo`、`occurredAt` 和 `expireAt`。Outbox 重试沿用同一个事件 ID，RocketMQ 延时投递以 `expireAt` 为准。补发时已经到期则立即投递。消息消费提交业务事务后确认，重复投递由订单状态条件和库存流水约束保证无重复回补。提前到达的消息回滚消费记录并留待重投。过期扫描复用同一个关单入口。
+事件类型为 `OrderExpiryRequested`，包含 `eventId`、`orderNo`、`occurredAt` 和 `expireAt`。Outbox 重试沿用同一个事件 ID，RocketMQ 延时投递以 `expireAt` 为准。补发时已经到期则立即投递。消息消费提交业务事务后确认，重复投递由订单状态条件和库存流水约束保证无重复回补。提前到达的消息回滚消费记录并留待重投。过期扫描复用同一个关单入口。单笔关单抛错时，扫描记录订单号并继续处理后续订单。仍处于待支付且已到期的失败订单由后续轮次继续扫描。

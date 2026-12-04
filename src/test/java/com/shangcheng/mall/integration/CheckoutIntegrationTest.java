@@ -2,6 +2,7 @@ package com.shangcheng.mall.integration;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -12,6 +13,7 @@ import com.shangcheng.mall.messaging.api.OrderExpiryEvent;
 import com.shangcheng.mall.messaging.config.MessagingProperties;
 import com.shangcheng.mall.messaging.mapper.OutboxEventMapper;
 import com.shangcheng.mall.messaging.service.OrderExpiryEventProcessor;
+import com.shangcheng.mall.messaging.service.OrderExpiryScanService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "mall.messaging.relay-enabled=true",
         "mall.messaging.relay-fixed-delay=PT0.2S",
         "mall.messaging.consumer-enabled=true",
+        "mall.messaging.scan-batch-size=2",
         "mall.messaging.scan-fixed-delay=PT0.2S"
 })
 @ActiveProfiles("test")
@@ -51,6 +54,7 @@ class CheckoutIntegrationTest {
     @Autowired private MessagingProperties messaging;
     @Autowired private OutboxEventMapper outbox;
     @Autowired private OrderExpiryEventProcessor processor;
+    @Autowired private OrderExpiryScanService scanner;
 
     @Test
     void checkoutPaysOrClosesThroughRealMessagingAndScheduledFallback() throws Exception {
@@ -117,6 +121,72 @@ class CheckoutIntegrationTest {
         assertThat(orderStatus(paid)).isEqualTo("PAID");
         assertThat(inventory.getInventory(sku).orElseThrow().availableQty()).isEqualTo(2);
         assertThat(inventory.getInventory(sku).orElseThrow().reservedQty()).isZero();
+    }
+
+    @Test
+    void expiryScanContinuesAcrossPagesWhenOneOrderFailsAndRetriesItNextRun() throws Exception {
+        boolean relayEnabled = messaging.isRelayEnabled();
+        boolean scanEnabled = messaging.isScanEnabled();
+        messaging.setRelayEnabled(false);
+        messaging.setScanEnabled(false);
+        try {
+            String runId = UUID.randomUUID().toString();
+            String admin = token("scan-admin-" + runId, "ADMIN");
+            String buyer = token("scan-buyer-" + runId, "BUYER");
+            JsonNode product = postJson("/api/v1/admin/products", admin, """
+                    {"name":"Expiry scan","skus":[{"skuCode":"%s","skuName":"Standard","priceFen":1490}]}
+                    """.formatted(runId), 201);
+            long sku = product.path("skus").get(0).path("skuId").asLong();
+            postJson("/api/v1/admin/products/" + product.path("productId").asLong() + "/publish", admin, null, 200);
+            postJson("/api/v1/dev/inventory/" + sku + "/init", admin, "{\"availableQty\":3}", 200);
+
+            long failedCoupon = claimCoupon(admin, buyer, "scan-failed-" + runId);
+            long samePageCoupon = claimCoupon(admin, buyer, "scan-same-page-" + runId);
+            long nextPageCoupon = claimCoupon(admin, buyer, "scan-next-page-" + runId);
+            String failed = checkout(buyer, sku, "scan-failed-" + runId, failedCoupon);
+            String samePage = checkout(buyer, sku, "scan-same-page-" + runId, samePageCoupon);
+            String nextPage = checkout(buyer, sku, "scan-next-page-" + runId, nextPageCoupon);
+
+            String paymentNo = postJson("/api/v1/orders/" + failed + "/payments", buyer, null, 200)
+                    .path("paymentNo").asText();
+            JsonNode paidAtChannel = postJson("/api/v1/dev/payments/" + paymentNo + "/confirm?sendCallback=false",
+                    buyer, null, 200);
+            assertThat(paidAtChannel.path("channelOutcome").asText()).isEqualTo("SUCCEEDED");
+            jdbc.update("UPDATE payment_record SET amount = amount + 1 WHERE payment_no = ?", paymentNo);
+
+            // Put the anomalous order first, with a valid order on this page and another on the next page.
+            LocalDateTime oldest = LocalDateTime.of(2000, 1, 1, 0, 0);
+            jdbc.update("UPDATE trade_order SET expire_at = ? WHERE order_no = ?", oldest, failed);
+            jdbc.update("UPDATE trade_order SET expire_at = ? WHERE order_no = ?", oldest.plusSeconds(1), samePage);
+            jdbc.update("UPDATE trade_order SET expire_at = ? WHERE order_no = ?", oldest.plusSeconds(2), nextPage);
+            scanner.scanAndCloseExpiredOrders(Instant.now());
+
+            assertThat(orderStatus(failed)).isEqualTo("PENDING_PAYMENT");
+            assertThat(couponStatus(failedCoupon)).isEqualTo("LOCKED");
+            assertThat(releaseCount(failed)).isZero();
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM payment_exception_record WHERE order_no = ? AND reason_code = 'AMOUNT_MISMATCH'
+                    """, Integer.class, failed)).isEqualTo(1);
+            assertThat(orderStatus(samePage)).isEqualTo("CLOSED");
+            assertThat(orderStatus(nextPage)).isEqualTo("CLOSED");
+            assertThat(couponStatus(samePageCoupon)).isEqualTo("AVAILABLE");
+            assertThat(couponStatus(nextPageCoupon)).isEqualTo("AVAILABLE");
+            assertThat(inventory.getInventory(sku).orElseThrow().reservedQty()).isEqualTo(1);
+
+            jdbc.update("UPDATE payment_record SET amount = amount - 1 WHERE payment_no = ?", paymentNo);
+            scanner.scanAndCloseExpiredOrders(Instant.now());
+
+            assertThat(orderStatus(failed)).isEqualTo("PAID");
+            assertThat(couponStatus(failedCoupon)).isEqualTo("USED");
+            assertThat(inventory.getInventory(sku).orElseThrow().reservedQty()).isZero();
+            assertThat(inventory.getInventory(sku).orElseThrow().availableQty()).isEqualTo(2);
+            assertThat(releaseCount(failed)).isZero();
+            assertThat(releaseCount(samePage)).isEqualTo(1);
+            assertThat(releaseCount(nextPage)).isEqualTo(1);
+        } finally {
+            messaging.setRelayEnabled(relayEnabled);
+            messaging.setScanEnabled(scanEnabled);
+        }
     }
 
     private String checkout(String buyer, long sku, String key, long couponId) throws Exception {
