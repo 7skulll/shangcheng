@@ -6,11 +6,15 @@ import java.util.List;
 import com.shangcheng.mall.messaging.api.ExpiredOrderSummary;
 import com.shangcheng.mall.messaging.api.OrderExpiryGateway;
 import com.shangcheng.mall.messaging.config.MessagingProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
 public class OrderExpiryScanService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderExpiryScanService.class);
 
     private final OrderExpiryGateway orderExpiryGateway;
     private final MessagingProperties properties;
@@ -42,8 +46,12 @@ public class OrderExpiryScanService {
                 break;
             }
             for (ExpiredOrderSummary order : batch) {
-                orderExpiryGateway.closeExpiredOrder(order.orderNo(), now);
-                processed++;
+                try {
+                    orderExpiryGateway.closeExpiredOrder(order.orderNo(), now);
+                    processed++;
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to close expired order orderNo={}", order.orderNo(), ex);
+                }
             }
             if (batch.size() < batchSize) {
                 break;
