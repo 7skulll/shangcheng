@@ -99,6 +99,7 @@ class TradeCoreIntegrationTest {
         jdbcTemplate.execute("DELETE FROM payment_record");
         jdbcTemplate.execute("DELETE FROM trade_order_item");
         jdbcTemplate.execute("DELETE FROM trade_order");
+        jdbcTemplate.execute("DELETE FROM order_cart_consumption");
         jdbcTemplate.execute("DELETE FROM inventory_ledger");
         jdbcTemplate.execute("DELETE FROM sku_inventory");
 
@@ -333,6 +334,7 @@ class TradeCoreIntegrationTest {
         assertEquals(0, inv2.reservedQty());
         assertEquals(0, countRows("trade_order", "1 = 1"));
         assertEquals(0, countRows("trade_order_item", "1 = 1"));
+        assertEquals(0, countRows("order_cart_consumption", "1 = 1"));
         assertEquals(0, countRows("inventory_ledger", "action_type = 'RESERVE'"));
         assertEquals(0, outboxPort.getSaved().size());
         assertEquals(2, cartPort.getSelectedItems(101L).size());
@@ -353,8 +355,14 @@ class TradeCoreIntegrationTest {
         assertEquals(0, inv.reservedQty());
         assertEquals(0, countRows("trade_order", "1 = 1"));
         assertEquals(0, countRows("trade_order_item", "1 = 1"));
+        assertEquals(0, countRows("order_cart_consumption", "1 = 1"));
         assertEquals(0, countRows("inventory_ledger", "action_type = 'RESERVE'"));
         assertEquals(1, cartPort.getSelectedItems(101L).size());
+        OrderResponse retry = orderService.createOrder(
+                101L, "idem-outbox-fail-1", List.of(new CartCheckoutItem(4001L, 2, 1L)));
+        assertEquals(1, countRows("order_cart_consumption", "user_id = ?", 101L));
+        assertEquals(2, inventoryService.getInventory(4001L).orElseThrow().reservedQty());
+        assertEquals(retry.orderNo(), outboxPort.getSaved().getFirst().orderNo());
     }
 
     @Test
