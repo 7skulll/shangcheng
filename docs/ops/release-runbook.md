@@ -18,7 +18,7 @@ SPRING_PROFILES_ACTIVE=release java -jar mall.jar
 | 健康详情 | `show-details: always` | `never` |
 | 指标端点 | 仅 `health` | `health`、`info`、`prometheus` |
 | 错误响应 | 含异常信息 | 不含 message / stacktrace / binding errors |
-| 转发头 | 不信任 | `forward-headers-strategy: framework`（取真实来源 IP） |
+| 转发头 | 不信任 | `server.forward-headers-strategy: none`，审计使用实际连接来源 |
 
 必需环境变量：
 
@@ -40,7 +40,7 @@ SPRING_PROFILES_ACTIVE=release java -jar mall.jar
 `ReleaseSafetyGuard` 在 Tomcat 开始监听前检查三件事，任一不满足即终止启动：
 
 1. 业务映射表中不存在 `/api/v1/dev` 开头的接口；
-2. 不存在 `*.dev.*` 包下或 `Dev*Controller` / `MockPaymentService` 类型的 Bean；
+2. 不存在 `*.dev.*` 包下或 `Dev*Controller` / `MockPaymentService` / `TestPaymentChannel` 类型的 Bean；
 3. `AuthContext` 只有 JWT 实现，且密钥环与校验器已装配。
 
 失败示例：
@@ -162,13 +162,13 @@ scripts/ops/restore-drill.sh target/ops/backups/mall-<时间戳>.sql.gz
 
 脚本细节与判定标准见 [scripts/ops/README.md](../../scripts/ops/README.md)。2026-12-03 在 V11 库上的实测结论见[恢复演练报告](restore-drill-20261203.md)：46 单 / 24 笔支付 / 8 笔退款 / 156 条 Outbox 全部逐项一致，`flyway_failed=0`，`refund_over_payment=NO`，`paid_orders_without_payment=0`。
 
-恢复后必须依次确认：Flyway 记录与源库一致 → 在途订单继续走支付确认或关单 → Outbox 投递器恢复补偿 → 对账批次重跑（SC-016 交付后）。
+恢复后依次核对 Flyway 记录、在途订单支付确认或关单、Outbox 补投和对账批次重跑。使用原账单重跑时核对批次号、账单摘要、匹配和差异结果。检查恢复报告中的 `outbox_pending_older_than_1h`，脚本会列出该值，退出码由指标比对、退款总额及支付流水检查决定。
 
 ## 8. 回退与在途事务
 
-1. 停止接收新支付：网关下线支付入口（SC-015 接入后由渠道开关控制），保留查询与回调；
-2. 等在途回调处理完或超时关单，确认 `mall_order_pending_payment` 不再增长；
-3. 回退镜像到上一版本。V11 只新增 `admin_audit_log`、`user_identity_link` 两张表，旧版本不读它们，**不需要回滚迁移**；
+1. 在网关暂停发起支付的 `POST /api/v1/orders/{orderNo}/payments`，继续开放支付查询和渠道回调；
+2. 保持关单扫描、Outbox 投递和消费运行，继续查证在途支付与退款，并导入渠道账单对账。核对渠道待核实流水与本地差异，再决定是否切换镜像；
+3. 回退前，在隔离环境验证目标镜像能用当前数据库结构启动，并处理在途支付、退款、回调及对账。回退目标无法处理在途渠道流水时，保留能够处理这些流水的版本和入口；
 4. 若必须恢复数据，只在确认镜像回退无效后执行，恢复后按第 7 节复核；
 5. 回退期间关闭 Outbox 投递会造成积压，恢复后按 `next_retry_at` 自动补投，消费端按事件 ID 去重。
 
@@ -176,8 +176,8 @@ scripts/ops/restore-drill.sh target/ops/backups/mall-<时间戳>.sql.gz
 
 | 缺口 | 影响 | 归属 |
 | --- | --- | --- |
-| 支付渠道尚未接入，`MockPaymentService` 在 release 已不装配 | 无法真实收款，支付确认没有入口 | SC-015 |
-| 对账批次与差异处置未落地 | 渠道与本地金额差异无法系统化发现 | SC-016 |
+| 支付渠道尚未接入，`MockPaymentService` 在 release 已不装配 | 无法完成渠道支付、回调和退款沙箱验收 | SC-015 |
+| 对账批次与差异处置已落地，渠道账单读取未接入 | 可导入样例账单，真实账单读取和复验待完成 | SC-015 / SC-016 |
 | 通知渠道仍是 `MockNotificationChannel`（`MOCK_SMS`） | `notification_log` 会记录"已送达"，实际未发短信；上线前必须确认业务可接受或替换为真实渠道 | SC-015 / SC-018 |
 | 审计记录无归档与清理任务 | 表持续增长 | 后续运维任务 |
 | 身份绑定按请求查库，无本地缓存 | 每请求一次身份查询，高并发下需评估 | 后续优化 |
