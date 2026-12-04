@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -24,6 +25,15 @@ public class OrderController {
     public OrderController(OrderApplicationService orderService, CurrentUserProvider currentUserProvider) {
         this.orderService = orderService;
         this.currentUserProvider = currentUserProvider;
+    }
+
+    @GetMapping
+    public List<OrderResponse> listMyOrders(
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "20") int limit) {
+        long userId = currentUserProvider.requireCurrentUserId();
+        return orderService.listUserOrders(userId, status, offset, limit);
     }
 
     @PostMapping

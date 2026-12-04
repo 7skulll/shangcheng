@@ -215,9 +215,41 @@ public class OrderApplicationService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public List<OrderResponse> listUserOrders(long userId, String status, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.min(Math.max(1, limit), 100);
+        String normalizedStatus = normalizeStatus(status);
+        return orderMapper.findByUserId(userId, normalizedStatus, safeOffset, safeLimit).stream()
+                .map(order -> toOrderResponse(order, orderItemMapper.findByOrderNoOrderBySkuId(order.getOrderNo())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrderResponse> listAdminOrders(String status, int offset, int limit) {
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.min(Math.max(1, limit), 100);
+        String normalizedStatus = normalizeStatus(status);
+        return orderMapper.findForAdmin(normalizedStatus, safeOffset, safeLimit).stream()
+                .map(order -> toOrderResponse(order, orderItemMapper.findByOrderNoOrderBySkuId(order.getOrderNo())))
+                .toList();
+    }
+
+    private static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        try {
+            return OrderStatus.valueOf(status.trim().toUpperCase()).name();
+        } catch (IllegalArgumentException ex) {
+            throw TradeException.badRequest("INVALID_ORDER_STATUS", "Invalid order status: " + status);
+        }
+    }
+
     public static OrderResponse toOrderResponse(TradeOrderEntity order, List<TradeOrderItemEntity> items) {
         List<OrderItemResponse> itemResponses = items.stream()
                 .map(i -> new OrderItemResponse(
+                        i.getId(),
                         i.getSkuId(),
                         i.getProductName(),
                         i.getSkuName(),

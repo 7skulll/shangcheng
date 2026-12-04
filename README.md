@@ -35,9 +35,11 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 先停止占用 8080 端口的宿主机应用。修改代码后重新执行 `./mvnw -DskipTests package` 生成 JAR。
 
 ```sh
-docker compose --profile app up -d --build app
+docker compose --profile app up -d --build app frontend
 curl --fail http://127.0.0.1:8080/actuator/health/readiness
 ```
+
+前端应用同时部署在 `http://127.0.0.1:5173`（Nginx 静态托管并代理 `/api` 到后端容器），包含买家商城（`/shop`）与运营管理台（`/admin`），可通过页面顶部演示身份条一键切换 `buyer_demo` / `admin_demo`。本地开发前端可运行 `cd frontend && pnpm install && pnpm run dev`。
 
 等待应用启动后，readiness 返回 `UP`，并在开发环境显示 MySQL 和 Redis 的探针结果。应用的 RocketMQ 连接由下方的收发探针验证。
 
@@ -62,7 +64,8 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 | 管理员 | `POST /api/v1/dev/inventory/{skuId}/init`，请求体为 `{"availableQty":10}`。 |
 | 买家 | `POST /api/v1/cart/items` 加购，保存响应中的 `version`。 |
 | 买家 | `POST /api/v1/orders`，请求体包含 `skuId`、`quantity` 和 `cartVersion`，请求头提供 `Idempotency-Key`。 |
-| 买家 | `POST /api/v1/dev/orders/{orderNo}/mock-pay` 模拟支付，或等待超时关单后通过 `GET /api/v1/orders/{orderNo}` 查询。 |
+| 买家 | 方式一（标准演示支付闭环）：`POST /api/v1/orders/{orderNo}/payments` 获取 `paymentNo` 和 `payUrl`，访问 `GET /api/v1/dev/payments/{paymentNo}/cashier` 在演示收银台点击支付，或调用 `POST /api/v1/dev/payments/{paymentNo}/confirm?sendCallback=true` 触发带签名回调；`sendCallback=false` 时可通过 `GET /api/v1/orders/{orderNo}/payment` 演示主动查单。 |
+| 买家 | 方式二（快捷模拟支付）：`POST /api/v1/dev/orders/{orderNo}/mock-pay` 直接模拟支付，或等待超时关单后通过 `GET /api/v1/orders/{orderNo}` 查询。 |
 
 下单请求格式见[首批结算契约](docs/contracts/checkout-v1.md)与[优惠券及履约契约](docs/contracts/checkout-v2.md)。默认待支付时长为 15 分钟，可在本机给启动命令追加 `--mall.trade.order-timeout=PT10S` 缩短。关单由 RocketMQ 延时消息触发，定时扫描负责补偿。
 
@@ -81,7 +84,8 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 | --- | --- |
 | 买家 | `POST /api/v1/aftersales` 提交售后，`POST /api/v1/aftersales/{aftersaleNo}/return-shipment` 登记退货物流，`GET /api/v1/aftersales/{aftersaleNo}` 查看本人进度。 |
 | 管理员 | `POST /api/v1/admin/aftersales/{aftersaleNo}/approve` 审核，`POST /api/v1/admin/aftersales/{aftersaleNo}/return-acceptance` 验收已登记的退货。 |
-| 管理员 | 开发环境调用 `POST /api/v1/dev/aftersales/{aftersaleNo}/mock-refund`，同时记录退款结果和售后状态。 |
+| 管理员 | 开发环境调用 `POST /api/v1/dev/payments/refunds/{aftersaleNo}`（走 `TEST_PAY` 渠道退款，可配合对账演示）或 `POST /api/v1/dev/aftersales/{aftersaleNo}/mock-refund` 完成退款。 |
+| 管理员 | 演示对账：`POST /api/v1/admin/reconciliation/batches/fetch`（`channel: "TEST_PAY"`, `merchantId: "MCH_TEST_001"`, `currency: "CNY"`, `billDate` 为当天 UTC 日期）自动拉取演示账单并核对。 |
 | 买家 | `POST /api/v1/orders/{orderNo}/items/{orderItemId}/reviews` 发表评价，`GET /api/v1/products/{productId}/reviews` 查看商品评价。 |
 
 ## 集成测试

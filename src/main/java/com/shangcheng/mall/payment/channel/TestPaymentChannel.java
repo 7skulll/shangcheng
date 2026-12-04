@@ -3,8 +3,13 @@ package com.shangcheng.mall.payment.channel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,6 +19,8 @@ import javax.crypto.spec.SecretKeySpec;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shangcheng.mall.order.domain.TradeException;
+import com.shangcheng.mall.reconciliation.bill.ChannelBillRecord;
+import com.shangcheng.mall.reconciliation.domain.ReconciliationBizType;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.CallbackBizType;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelCallbackRawRequest;
 import com.shangcheng.mall.payment.channel.PaymentChannelModels.ChannelCloseOutcome;
@@ -95,7 +102,7 @@ public class TestPaymentChannel implements PaymentChannelPort {
                 request.paymentNo(),
                 request.orderNo(),
                 "CH_TX_" + request.paymentNo(),
-                "https://test-pay.local/pay/" + request.paymentNo(),
+                "/api/v1/dev/payments/" + request.paymentNo() + "/cashier",
                 request.amount(),
                 request.currency(),
                 forced == ChannelPaymentOutcome.SUCCEEDED ? ChannelPaymentOutcome.SUCCEEDED : ChannelPaymentOutcome.PENDING,
@@ -179,6 +186,7 @@ public class TestPaymentChannel implements PaymentChannelPort {
                 : ChannelRefundOutcome.SUCCEEDED;
         RefundState state = refundsByNo.computeIfAbsent(request.refundNo(), k -> new RefundState(
                 request.refundNo(),
+                request.orderNo(),
                 "CH_RF_" + request.refundNo(),
                 request.refundAmount(),
                 request.currency(),
@@ -253,14 +261,107 @@ public class TestPaymentChannel implements PaymentChannelPort {
         }
     }
 
-    // ---- Test control helpers ----
+    // ---- Test & demo control helpers ----
+
+    public record PaymentSnapshot(
+            String paymentNo,
+            String orderNo,
+            String channelTradeNo,
+            String payUrl,
+            long amount,
+            String currency,
+            ChannelPaymentOutcome outcome,
+            Instant paidAt) {
+    }
+
+    public Optional<PaymentSnapshot> findPaymentSnapshot(String paymentNo) {
+        PaymentState s = paymentsByNo.get(paymentNo);
+        if (s == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new PaymentSnapshot(
+                s.paymentNo, s.orderNo, s.channelTradeNo, s.payUrl, s.amount, s.currency, s.outcome, s.paidAt));
+    }
+
+    public PaymentSnapshot hydratePaymentIfAbsent(String paymentNo,
+                                                  String orderNo,
+                                                  String channelTradeNo,
+                                                  long amount,
+                                                  String currency,
+                                                  ChannelPaymentOutcome outcome,
+                                                  Instant paidAt) {
+        String effectiveTradeNo = (channelTradeNo == null || channelTradeNo.isBlank())
+                ? "CH_TX_" + paymentNo : channelTradeNo;
+        PaymentState s = paymentsByNo.computeIfAbsent(paymentNo, k -> new PaymentState(
+                paymentNo,
+                orderNo,
+                effectiveTradeNo,
+                "/api/v1/dev/payments/" + paymentNo + "/cashier",
+                amount,
+                currency,
+                outcome,
+                paidAt));
+        return new PaymentSnapshot(
+                s.paymentNo, s.orderNo, s.channelTradeNo, s.payUrl, s.amount, s.currency, s.outcome, s.paidAt);
+    }
 
     public void simulateBuyerPaid(String paymentNo) {
         PaymentState state = paymentsByNo.get(paymentNo);
         if (state != null) {
             state.outcome = ChannelPaymentOutcome.SUCCEEDED;
-            state.paidAt = Instant.now();
+            if (state.paidAt == null) {
+                state.paidAt = Instant.now();
+            }
         }
+    }
+
+    public void simulateBuyerFailed(String paymentNo) {
+        PaymentState state = paymentsByNo.get(paymentNo);
+        if (state != null && state.outcome != ChannelPaymentOutcome.SUCCEEDED) {
+            state.outcome = ChannelPaymentOutcome.FAILED;
+        }
+    }
+
+    public List<ChannelBillRecord> listBillRecords(String merchantId, LocalDate billDate, String currency) {
+        recordTxCheck();
+        if (!MERCHANT_ID.equals(merchantId)) {
+            return List.of();
+        }
+        String normalizedCurrency = currency == null ? "CNY" : currency.trim().toUpperCase();
+        List<ChannelBillRecord> records = new ArrayList<>();
+        for (PaymentState p : paymentsByNo.values()) {
+            if (p.outcome == ChannelPaymentOutcome.SUCCEEDED
+                    && p.paidAt != null
+                    && normalizedCurrency.equalsIgnoreCase(p.currency)
+                    && p.paidAt.atOffset(ZoneOffset.UTC).toLocalDate().equals(billDate)) {
+                records.add(new ChannelBillRecord(
+                        ReconciliationBizType.PAYMENT,
+                        p.paymentNo,
+                        p.channelTradeNo,
+                        p.orderNo,
+                        p.amount,
+                        p.currency,
+                        "SUCCEEDED",
+                        p.paidAt));
+            }
+        }
+        for (RefundState r : refundsByNo.values()) {
+            if (r.outcome == ChannelRefundOutcome.SUCCEEDED
+                    && r.refundedAt != null
+                    && normalizedCurrency.equalsIgnoreCase(r.currency)
+                    && r.refundedAt.atOffset(ZoneOffset.UTC).toLocalDate().equals(billDate)) {
+                records.add(new ChannelBillRecord(
+                        ReconciliationBizType.REFUND,
+                        r.refundNo,
+                        r.channelRefundNo,
+                        r.orderNo,
+                        r.amount,
+                        r.currency,
+                        "SUCCEEDED",
+                        r.refundedAt));
+            }
+        }
+        return records;
     }
 
     public void simulateRefundSucceeded(String refundNo) {
@@ -368,15 +469,17 @@ public class TestPaymentChannel implements PaymentChannelPort {
 
     private static final class RefundState {
         final String refundNo;
+        final String orderNo;
         final String channelRefundNo;
         final long amount;
         final String currency;
         volatile ChannelRefundOutcome outcome;
         volatile Instant refundedAt;
 
-        RefundState(String refundNo, String channelRefundNo, long amount, String currency,
+        RefundState(String refundNo, String orderNo, String channelRefundNo, long amount, String currency,
                     ChannelRefundOutcome outcome, Instant refundedAt) {
             this.refundNo = refundNo;
+            this.orderNo = orderNo;
             this.channelRefundNo = channelRefundNo;
             this.amount = amount;
             this.currency = currency;

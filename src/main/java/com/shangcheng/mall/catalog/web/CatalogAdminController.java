@@ -1,5 +1,7 @@
 package com.shangcheng.mall.catalog.web;
 
+import java.util.List;
+
 import com.shangcheng.mall.catalog.domain.ProductStatus;
 import com.shangcheng.mall.catalog.service.CatalogService;
 import com.shangcheng.mall.user.api.AuthContext;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -25,6 +28,15 @@ public class CatalogAdminController {
     public CatalogAdminController(CatalogService catalogService, AuthContext authContext) {
         this.catalogService = catalogService;
         this.authContext = authContext;
+    }
+
+    @GetMapping
+    public List<CatalogDtos.ProductDetailResponse> listProducts(
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        authContext.requireRole(UserRole.ADMIN);
+        return catalogService.listAdminProducts(status, page, size);
     }
 
     @PostMapping

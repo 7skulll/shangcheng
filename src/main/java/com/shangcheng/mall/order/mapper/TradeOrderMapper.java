@@ -23,6 +23,33 @@ public interface TradeOrderMapper extends BaseMapper<TradeOrderEntity> {
     TradeOrderEntity findByUserIdAndIdempotencyKey(@Param("userId") long userId,
                                                    @Param("idempotencyKey") String idempotencyKey);
 
+    @Select("""
+            <script>
+            SELECT * FROM trade_order
+            WHERE user_id = #{userId}
+            <if test="status != null and status != ''">AND status = #{status}</if>
+            ORDER BY id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<TradeOrderEntity> findByUserId(@Param("userId") long userId,
+                                        @Param("status") String status,
+                                        @Param("offset") int offset,
+                                        @Param("limit") int limit);
+
+    @Select("""
+            <script>
+            SELECT * FROM trade_order
+            WHERE 1 = 1
+            <if test="status != null and status != ''">AND status = #{status}</if>
+            ORDER BY id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<TradeOrderEntity> findForAdmin(@Param("status") String status,
+                                        @Param("offset") int offset,
+                                        @Param("limit") int limit);
+
     @Update("""
             UPDATE trade_order
             SET status = 'PAID',

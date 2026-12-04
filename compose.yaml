@@ -115,6 +115,14 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
 
+  frontend:
+    profiles: ["app"]
+    build: ./frontend
+    depends_on:
+      - app
+    ports:
+      - "127.0.0.1:5173:80"
+
 volumes:
   mysql-data:
   redis-data:

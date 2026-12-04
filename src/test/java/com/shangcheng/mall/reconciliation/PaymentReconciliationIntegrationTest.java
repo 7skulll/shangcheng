@@ -377,13 +377,13 @@ class PaymentReconciliationIntegrationTest {
         String buyerToken = obtainToken("recon-conc-buyer-" + shortId(), "BUYER");
         long skuId = createPublishedSkuWithInventory(adminToken, 7000L, 10);
 
-        // Verify fetch endpoint fails cleanly with 503 when no ChannelBillReaderPort is registered
+        // Verify fetch endpoint fails cleanly with 503 when no ChannelBillReaderPort is registered for a channel
         mockMvc.perform(post("/api/v1/admin/reconciliation/batches/fetch")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "channel": "TEST_PAY",
+                                  "channel": "UNREGISTERED_PAY",
                                   "merchantId": "MCH_TEST_001",
                                   "billDate": "2026-12-17",
                                   "currency": "CNY"

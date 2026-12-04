@@ -71,7 +71,8 @@ public class ReleaseSafetyGuard implements SmartInitializingSingleton {
             String type = context.getType(name) == null ? "" : context.getType(name).getName();
             if (type.contains(DEV_PACKAGE) || type.endsWith(DEV_CONTROLLER_SUFFIX)
                     || type.endsWith(".MockPaymentService")
-                    || type.endsWith(".TestPaymentChannel")) {
+                    || type.endsWith(".TestPaymentChannel")
+                    || type.endsWith(".TestPaymentChannelBillReader")) {
                 offenders.add(name + "(" + type + ")");
             }
         }

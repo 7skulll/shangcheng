@@ -134,6 +134,23 @@ public class CatalogService implements CatalogQueryService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<CatalogDtos.ProductDetailResponse> listAdminProducts(String status, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        String normalizedStatus = null;
+        if (status != null && !status.isBlank()) {
+            try {
+                normalizedStatus = ProductStatus.valueOf(status.trim().toUpperCase()).name();
+            } catch (IllegalArgumentException ex) {
+                throw CatalogException.badRequest("Invalid product status: " + status);
+            }
+        }
+        return productMapper.findAdminPage(normalizedStatus, safePage * safeSize, safeSize).stream()
+                .map(p -> toDetail(p, skuMapper.findByProductId(p.getId())))
+                .toList();
+    }
+
     @Override
     @Transactional(readOnly = true)
     public Map<Long, CatalogSkuSnapshot> getSkuSnapshotsFromDb(Collection<Long> skuIds) {
