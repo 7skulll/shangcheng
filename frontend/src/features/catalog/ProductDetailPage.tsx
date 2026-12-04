@@ -1,9 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, PackageCheck, ShoppingCart, Star } from 'lucide-react'
+import {
+  ArrowLeft,
+  MessageSquareText,
+  Minus,
+  PackageCheck,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  ShoppingCart,
+  Star,
+  Truck,
+} from 'lucide-react'
 import { Link, useParams } from 'react-router-dom'
 import { cartApi, catalogApi, inventoryApi } from '../../shared/api/endpoints'
+import { StatusBadge } from '../../shared/components/StatusBadge'
+import { EmptyState } from '../../shared/components/ui/EmptyState'
+import { ProductVisual } from '../../shared/components/ui/ProductVisual'
+import { Skeleton } from '../../shared/components/ui/Skeleton'
 import { useAuthStore } from '../../shared/store/authStore'
+import { toast } from '../../shared/store/toastStore'
 import { formatDateTime, formatFen } from '../../shared/utils/format'
 
 export function ProductDetailPage() {
@@ -14,7 +30,6 @@ export function ProductDetailPage() {
 
   const [selectedSkuId, setSelectedSkuId] = useState<number | null>(null)
   const [quantity, setQuantity] = useState(1)
-  const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const productQuery = useQuery({
     queryKey: ['product', numericId],
@@ -63,156 +78,275 @@ export function ProductDetailPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['cart'] })
-      setMessage({ type: 'ok', text: `已将 ${quantity} 件「${activeSku?.skuName}」加入购物车` })
+      toast.success(`已将 ${quantity} 件「${activeSku?.skuName}」加入购物车`, {
+        actionLabel: '前往购物车结算 →',
+        actionTo: '/shop/cart',
+      })
     },
     onError: (err) => {
-      setMessage({ type: 'err', text: err instanceof Error ? err.message : '加入购物车失败' })
+      toast.error(err instanceof Error ? err.message : '加入购物车失败')
     },
   })
 
   if (productQuery.isLoading) {
-    return <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">加载商品详情中...</div>
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-5 w-28" />
+        <div className="rounded-3xl border border-border-warm bg-surface p-6 grid grid-cols-1 lg:grid-cols-12 gap-8 shadow-card">
+          <Skeleton className="lg:col-span-5 h-80 rounded-2xl" />
+          <div className="lg:col-span-7 space-y-4">
+            <Skeleton className="h-8 w-2/3" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-20 w-full rounded-2xl" />
+            <Skeleton className="h-12 w-48 rounded-full" />
+          </div>
+        </div>
+      </div>
+    )
   }
 
   if (productQuery.isError || !productQuery.data) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
         商品不存在或加载失败。
       </div>
     )
   }
 
   const product = productQuery.data
+  const reviews = reviewsQuery.data?.items ?? []
+  const avgRating =
+    reviews.length > 0
+      ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
+      : null
 
   return (
-    <div className="space-y-6">
-      <Link to="/shop" className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-slate-900">
+    <div className="space-y-8">
+      <Link
+        to="/shop"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary hover:text-brand-strong"
+      >
         <ArrowLeft className="w-4 h-4" />
-        返回商品列表
+        返回精选首页
       </Link>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold text-slate-900">{product.name}</h1>
-            <span className="rounded bg-emerald-50 text-emerald-700 text-xs font-medium px-2 py-0.5">
-              {product.status}
-            </span>
-          </div>
-          <p className="text-sm text-slate-600 mt-2">{product.description || '暂无商品描述'}</p>
+      {/* Main Product Showcase */}
+      <div className="rounded-3xl border border-border-warm bg-surface p-5 sm:p-8 shadow-card grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {/* Visual Gallery */}
+        <div className="lg:col-span-5">
+          <ProductVisual
+            productId={product.productId}
+            name={product.name}
+            size="lg"
+            tag={product.status === 'ON_SALE' ? '官方严选' : undefined}
+            className="w-full aspect-square rounded-2xl"
+          />
         </div>
 
-        <div className="space-y-3">
-          <div className="text-sm font-medium text-slate-700">选择规格（SKU）</div>
-          <div className="flex flex-wrap gap-2">
-            {product.skus.map((sku) => {
-              const selected = sku.skuId === selectedSkuId
-              const stock = stockBySku.get(sku.skuId)
-              return (
-                <button
-                  key={sku.skuId}
-                  type="button"
-                  onClick={() => setSelectedSkuId(sku.skuId)}
-                  className={`rounded-lg border px-4 py-2 text-left text-sm transition cursor-pointer ${
-                    selected
-                      ? 'border-sky-600 bg-sky-50 text-sky-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="font-medium">{sku.skuName}</div>
-                  <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
-                    <span className="font-semibold text-sky-700">{formatFen(sku.priceFen)}</span>
-                    <span>库存 {stock ?? '—'}</span>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {activeSku && (
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5">
-            <div className="space-y-1">
-              <div className="text-2xl font-bold text-sky-700">{formatFen(activeSku.priceFen)}</div>
-              <div className="inline-flex items-center gap-1 text-xs text-slate-500">
-                <PackageCheck className="w-3.5 h-3.5" />
-                当前可售库存：{activeStock ?? '未初始化'}
+        {/* Info & Purchase Panel */}
+        <div className="lg:col-span-7 flex flex-col justify-between gap-6">
+          <div className="space-y-5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <StatusBadge status={product.status} />
+                {avgRating && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 text-xs font-semibold text-amber-800 tabular-nums">
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                    {avgRating} ({reviews.length} 条评价)
+                  </span>
+                )}
               </div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-ink mt-2.5 tracking-tight">
+                {product.name}
+              </h1>
+              <p className="text-sm text-ink-secondary mt-2 leading-relaxed">
+                {product.description || '尚城严选品质好物，提供实时库存保障与完善售后服务。'}
+              </p>
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="inline-flex items-center rounded-lg border border-slate-200">
+            {/* Price Highlight Panel */}
+            {activeSku && (
+              <div className="rounded-2xl bg-brand-soft/70 border border-brand-border/70 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-medium text-brand-strong/80">当前规格售价</div>
+                  <div className="text-3xl font-bold text-brand tabular-nums mt-0.5">
+                    {formatFen(activeSku.priceFen)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-white/85 border border-brand-border/60 px-3 py-1 text-xs font-medium text-ink tabular-nums">
+                    <PackageCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    可售库存：{activeStock ?? '未初始化'}
+                  </div>
+                  <div className="text-[11px] text-ink-muted mt-1 font-mono">
+                    SKU: {activeSku.skuCode}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SKU Selector */}
+            <div className="space-y-2.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                选择规格 ({product.skus.length})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {product.skus.map((sku) => {
+                  const selected = sku.skuId === selectedSkuId
+                  const stock = stockBySku.get(sku.skuId)
+                  return (
+                    <button
+                      key={sku.skuId}
+                      type="button"
+                      onClick={() => setSelectedSkuId(sku.skuId)}
+                      className={`rounded-2xl border px-4 py-3 text-left transition cursor-pointer ${
+                        selected
+                          ? 'border-brand bg-brand-soft/60 ring-2 ring-brand/15'
+                          : 'border-border-warm bg-surface hover:border-stone-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-sm font-semibold ${selected ? 'text-brand-strong' : 'text-ink'}`}>
+                          {sku.skuName}
+                        </span>
+                        <span className="text-sm font-bold text-brand tabular-nums">
+                          {formatFen(sku.priceFen)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-ink-muted mt-1 tabular-nums">
+                        {stock === undefined ? '库存查询中' : stock === 0 ? '已售罄' : `库存 ${stock} 件`}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Quantity & CTA */}
+          <div className="space-y-4 pt-4 border-t border-border-subtle">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center rounded-full border border-border-warm bg-surface p-1">
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="px-3 py-1.5 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                  aria-label="减少数量"
                 >
-                  -
+                  <Minus className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-4 py-1.5 text-sm font-medium">{quantity}</span>
+                <span className="w-10 text-center text-sm font-semibold text-ink tabular-nums">
+                  {quantity}
+                </span>
                 <button
                   type="button"
                   onClick={() => setQuantity((q) => q + 1)}
-                  className="px-3 py-1.5 text-sm font-medium hover:bg-slate-50 cursor-pointer"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-ink-secondary hover:bg-surface-muted hover:text-ink cursor-pointer"
+                  aria-label="增加数量"
                 >
-                  +
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
               </div>
 
               <button
                 type="button"
-                disabled={!session || addMutation.isPending || activeStock === 0}
+                disabled={!session || addMutation.isPending || activeStock === 0 || !activeSku}
                 onClick={() => addMutation.mutate()}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 px-5 py-2 text-sm font-semibold text-white cursor-pointer"
+                className="flex-1 min-w-44 inline-flex items-center justify-center gap-2 rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 px-6 py-3 text-sm font-semibold text-white shadow-xs cursor-pointer"
               >
                 <ShoppingCart className="w-4 h-4" />
-                {session ? '加入购物车' : '请先切换买家身份'}
+                {!session
+                  ? '请先切换买家身份'
+                  : activeStock === 0
+                    ? '当前规格已售罄'
+                    : addMutation.isPending
+                      ? '正在加入...'
+                      : '加入购物车'}
               </button>
+
+              <Link
+                to="/shop/cart"
+                className="inline-flex items-center justify-center rounded-full border border-border-warm bg-surface hover:bg-surface-muted px-5 py-3 text-sm font-semibold text-ink"
+              >
+                去购物车
+              </Link>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                下单实时核价预占库存
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Truck className="w-3.5 h-3.5 text-brand" />
+                支持全程物流追踪
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
+                支持仅退款与退货退款
+              </span>
             </div>
           </div>
-        )}
-
-        {message && (
-          <div
-            className={`rounded-lg border px-4 py-3 text-sm flex items-center justify-between ${
-              message.type === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-rose-200 bg-rose-50 text-rose-700'
-            }`}
-          >
-            <span>{message.text}</span>
-            {message.type === 'ok' && (
-              <Link to="/shop/cart" className="font-semibold underline">
-                前往购物车结算 →
-              </Link>
-            )}
-          </div>
-        )}
+        </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <h2 className="text-lg font-semibold text-slate-900">
-          商品评价 ({reviewsQuery.data?.items.length ?? 0})
-        </h2>
-        {(reviewsQuery.data?.items.length ?? 0) === 0 ? (
-          <p className="text-sm text-slate-500">暂无评价，确认收货后可在订单详情中发表评价。</p>
+      {/* Product Reviews */}
+      <section className="rounded-3xl border border-border-warm bg-surface p-6 sm:p-8 shadow-card space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-ink">商品评价</h2>
+            <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-xs font-semibold text-ink-secondary tabular-nums">
+              {reviews.length}
+            </span>
+          </div>
+          {avgRating && (
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-amber-700 tabular-nums">
+              <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+              综合评分 {avgRating} / 5.0
+            </div>
+          )}
+        </div>
+
+        {reviews.length === 0 ? (
+          <EmptyState
+            icon={<MessageSquareText className="w-6 h-6" />}
+            title="暂无买家评价"
+            description="确认收货后，可在「我的订单 → 订单详情」中为已购商品打分并发表使用体验。"
+          />
         ) : (
-          <div className="divide-y divide-slate-100">
-            {reviewsQuery.data?.items.map((review) => (
-              <div key={review.reviewId} className="py-3 space-y-1">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="inline-flex items-center gap-1 text-amber-500 font-medium">
-                    <Star className="w-3.5 h-3.5 fill-amber-400" />
-                    {review.rating} 分 · {review.skuName}
+          <div className="divide-y divide-border-subtle">
+            {reviews.map((review) => (
+              <div key={review.reviewId} className="py-4 first:pt-0 last:pb-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-0.5">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <Star
+                          key={i}
+                          className={`w-3.5 h-3.5 ${
+                            i < review.rating
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'text-stone-200 fill-stone-200'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-[11px] font-medium text-ink-secondary">
+                      {review.skuName}
+                    </span>
+                  </div>
+                  <span className="text-xs text-ink-muted tabular-nums">
+                    {formatDateTime(review.createdAt)}
                   </span>
-                  <span>{formatDateTime(review.createdAt)}</span>
                 </div>
-                <p className="text-sm text-slate-800">{review.content || '用户未填写文字评价'}</p>
+                <p className="text-sm text-ink leading-relaxed">
+                  {review.content || '用户未填写文字评价'}
+                </p>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   )
 }

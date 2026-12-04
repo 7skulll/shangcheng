@@ -3,10 +3,30 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CheckCircle2, CreditCard, MapPin, RotateCcw, Star, Truck } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { aftersaleApi, orderApi } from '../../shared/api/endpoints'
+import type { AftersaleType, OrderStatus } from '../../shared/api/types'
 import { BuyerAuthRequired } from '../../shared/components/BuyerAuthRequired'
 import { StatusBadge } from '../../shared/components/StatusBadge'
+import { ProductVisual } from '../../shared/components/ui/ProductVisual'
+import { ListCardSkeleton } from '../../shared/components/ui/Skeleton'
+import { StepBar } from '../../shared/components/ui/StepBar'
 import { useAuthStore } from '../../shared/store/authStore'
+import { toast } from '../../shared/store/toastStore'
 import { formatDateTime, formatFen } from '../../shared/utils/format'
+
+function getOrderStepIndex(status: OrderStatus): number {
+  switch (status) {
+    case 'PENDING_PAYMENT':
+      return 1
+    case 'PAID':
+      return 2
+    case 'SHIPPED':
+      return 3
+    case 'COMPLETED':
+      return 4
+    default:
+      return 0
+  }
+}
 
 export function OrderDetailPage() {
   const { orderNo = '' } = useParams()
@@ -14,10 +34,11 @@ export function OrderDetailPage() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
 
-  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
   const [aftersaleReason, setAftersaleReason] = useState('')
   const [showAftersaleForm, setShowAftersaleForm] = useState(false)
-  const [reviewForms, setReviewForms] = useState<Record<number, { rating: number; content: string; submitted?: boolean }>>({})
+  const [reviewForms, setReviewForms] = useState<
+    Record<number, { rating: number; content: string; submitted?: boolean }>
+  >({})
 
   const orderQuery = useQuery({
     queryKey: ['order', orderNo],
@@ -39,13 +60,13 @@ export function OrderDetailPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['order', orderNo] })
       queryClient.invalidateQueries({ queryKey: ['orders'] })
-      setNotice({ type: 'ok', text: '已确认收货，订单已完成。现在可以对商品发表评价或申请退货退款。' })
+      toast.success('已确认收货，订单已完成！现在可发表商品评价或申请售后。')
     },
-    onError: (err) => setNotice({ type: 'err', text: err instanceof Error ? err.message : '确认收货失败' }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : '确认收货失败'),
   })
 
   const applyAftersaleMutation = useMutation({
-    mutationFn: (type: 'REFUND_ONLY' | 'RETURN_REFUND') =>
+    mutationFn: (type: AftersaleType) =>
       aftersaleApi.apply({
         orderNo,
         type,
@@ -55,23 +76,30 @@ export function OrderDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['order', orderNo] })
       queryClient.invalidateQueries({ queryKey: ['aftersales', 'my'] })
       setShowAftersaleForm(false)
-      setNotice({ type: 'ok', text: `售后申请已提交（工单号 ${res.aftersaleNo}），正在跳转售后中心...` })
-      setTimeout(() => navigate('/shop/aftersales'), 800)
+      toast.success(`售后申请已提交（工单号 ${res.aftersaleNo}）`)
+      setTimeout(() => navigate('/shop/aftersales'), 700)
     },
-    onError: (err) => setNotice({ type: 'err', text: err instanceof Error ? err.message : '提交售后失败' }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : '提交售后失败'),
   })
 
   const submitReviewMutation = useMutation({
-    mutationFn: ({ orderItemId, rating, content }: { orderItemId: number; rating: number; content: string }) =>
-      orderApi.submitReview(orderNo, orderItemId, rating, content),
+    mutationFn: ({
+      orderItemId,
+      rating,
+      content,
+    }: {
+      orderItemId: number
+      rating: number
+      content: string
+    }) => orderApi.submitReview(orderNo, orderItemId, rating, content),
     onSuccess: (_res, vars) => {
       setReviewForms((prev) => ({
         ...prev,
         [vars.orderItemId]: { rating: vars.rating, content: vars.content, submitted: true },
       }))
-      setNotice({ type: 'ok', text: '评价发表成功！可在商品详情页查看该条评价。' })
+      toast.success('评价发表成功！可在商品详情页查看该条评价。')
     },
-    onError: (err) => setNotice({ type: 'err', text: err instanceof Error ? err.message : '发表评价失败' }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : '发表评价失败'),
   })
 
   if (!session) {
@@ -79,12 +107,12 @@ export function OrderDetailPage() {
   }
 
   if (orderQuery.isLoading) {
-    return <div className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">加载订单详情中...</div>
+    return <ListCardSkeleton rows={3} />
   }
 
   if (orderQuery.isError || !order) {
     return (
-      <div className="rounded-xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
+      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
         {orderQuery.error instanceof Error ? orderQuery.error.message : '订单不存在或无权访问'}
       </div>
     )
@@ -94,40 +122,42 @@ export function OrderDetailPage() {
     order.status === 'PAID' && order.refundStatus === 'NONE' && !order.activeAftersaleNo
   const canApplyReturnRefund =
     order.status === 'COMPLETED' && order.refundStatus === 'NONE' && !order.activeAftersaleNo
-  const aftersaleType: 'REFUND_ONLY' | 'RETURN_REFUND' | null = canApplyRefundOnly
+  const aftersaleType: AftersaleType | null = canApplyRefundOnly
     ? 'REFUND_ONLY'
     : canApplyReturnRefund
-      ? 'RETURN_REFUND'
+      ? 'RETURN_AND_REFUND'
       : null
+
+  const orderSteps = [
+    { label: '提交订单', hint: formatDateTime(order.createdAt) },
+    { label: '完成支付', hint: order.paidAt ? formatDateTime(order.paidAt) : '待支付' },
+    { label: '商家发货', hint: order.shippedAt ? formatDateTime(order.shippedAt) : '待发货' },
+    { label: '确认收货', hint: order.completedAt ? formatDateTime(order.completedAt) : '待收货' },
+  ]
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
-      <Link to="/shop/orders" className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-slate-900">
+      <Link
+        to="/shop/orders"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary hover:text-brand-strong"
+      >
         <ArrowLeft className="w-4 h-4" />
         返回我的订单
       </Link>
 
-      {notice && (
-        <div
-          className={`rounded-lg border px-4 py-3 text-sm ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-700'
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
-      <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-xs text-slate-500 font-mono">订单号：{order.orderNo}</div>
-            <div className="flex items-center gap-2 mt-1">
+      {/* Order Status Header + Timeline */}
+      <section className="rounded-3xl border border-border-warm bg-surface p-6 sm:p-7 shadow-card space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-xs text-ink-muted font-mono">订单号：{order.orderNo}</div>
+            <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={order.status} />
               {order.refundStatus !== 'NONE' && <StatusBadge status={order.refundStatus} />}
               {order.activeAftersaleNo && (
-                <Link to="/shop/aftersales" className="text-xs text-sky-600 hover:underline font-mono">
+                <Link
+                  to="/shop/aftersales"
+                  className="rounded-full bg-brand-soft border border-brand-border px-2.5 py-0.5 text-xs font-mono text-brand-strong hover:underline"
+                >
                   售后单：{order.activeAftersaleNo}
                 </Link>
               )}
@@ -138,7 +168,7 @@ export function OrderDetailPage() {
             {order.status === 'PENDING_PAYMENT' && (
               <Link
                 to={`/shop/pay/${order.orderNo}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold text-white"
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand hover:bg-brand-hover px-5 py-2.5 text-sm font-semibold text-white shadow-xs"
               >
                 <CreditCard className="w-4 h-4" />
                 前往演示收银台
@@ -149,7 +179,7 @@ export function OrderDetailPage() {
                 type="button"
                 disabled={confirmReceiptMutation.isPending}
                 onClick={() => confirmReceiptMutation.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-white shadow-xs cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 确认收货
@@ -159,7 +189,7 @@ export function OrderDetailPage() {
               <button
                 type="button"
                 onClick={() => setShowAftersaleForm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 text-sm font-medium text-amber-900 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 hover:bg-amber-100 px-4 py-2 text-sm font-medium text-amber-900 cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 {aftersaleType === 'REFUND_ONLY' ? '申请仅退款' : '申请退货退款'}
@@ -168,8 +198,14 @@ export function OrderDetailPage() {
           </div>
         </div>
 
+        {order.status !== 'CLOSED' && (
+          <div className="border-t border-border-subtle pt-5">
+            <StepBar steps={orderSteps} current={getOrderStepIndex(order.status)} />
+          </div>
+        )}
+
         {showAftersaleForm && aftersaleType && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 space-y-3">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
             <div className="text-sm font-semibold text-amber-950">
               发起{aftersaleType === 'REFUND_ONLY' ? '仅退款（未发货整单退）' : '退货退款（已收货整单退）'}
             </div>
@@ -177,104 +213,128 @@ export function OrderDetailPage() {
               value={aftersaleReason}
               onChange={(e) => setAftersaleReason(e.target.value)}
               placeholder="请填写售后原因（例如：拍错了 / 商品不合适）"
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-border-warm bg-surface px-3.5 py-2.5 text-sm focus:outline-none focus:border-brand"
             />
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={applyAftersaleMutation.isPending}
                 onClick={() => applyAftersaleMutation.mutate(aftersaleType)}
-                className="rounded-lg bg-amber-600 hover:bg-amber-500 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                className="rounded-full bg-brand hover:bg-brand-hover px-5 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 确认提交售后
               </button>
               <button
                 type="button"
                 onClick={() => setShowAftersaleForm(false)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 cursor-pointer"
+                className="rounded-full border border-border-warm bg-surface px-4 py-2 text-xs text-ink-secondary hover:text-ink cursor-pointer"
               >
                 取消
               </button>
             </div>
           </div>
         )}
+      </section>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs text-slate-500 border-t border-slate-100 pt-4">
-          <div>下单时间：{formatDateTime(order.createdAt)}</div>
-          <div>支付时间：{formatDateTime(order.paidAt)}</div>
-          <div>发货时间：{formatDateTime(order.shippedAt)}</div>
-          <div>完成时间：{formatDateTime(order.completedAt)}</div>
-        </div>
-      </div>
+      {/* Address & Shipment */}
+      {(order.address || shipmentQuery.data) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {order.address && (
+            <div className="rounded-3xl border border-border-warm bg-surface p-5 shadow-card space-y-2">
+              <div className="flex items-center gap-2 font-bold text-ink text-sm">
+                <MapPin className="w-4 h-4 text-brand" />
+                收货地址快照
+              </div>
+              <div className="text-sm font-medium text-ink">
+                {order.address.receiverName}{' '}
+                <span className="text-ink-secondary font-normal tabular-nums">
+                  {order.address.receiverPhone}
+                </span>
+              </div>
+              <div className="text-xs text-ink-secondary leading-relaxed">
+                {order.address.receiverAddress}
+              </div>
+            </div>
+          )}
 
-      {order.address && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-1">
-          <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
-            <MapPin className="w-4 h-4 text-sky-600" />
-            收货地址快照
-          </div>
-          <div className="text-sm text-slate-700 pl-6">
-            {order.address.receiverName} ({order.address.receiverPhone}) — {order.address.receiverAddress}
-          </div>
+          {shipmentQuery.data && (
+            <div className="rounded-3xl border border-border-warm bg-surface p-5 shadow-card space-y-2">
+              <div className="flex items-center gap-2 font-bold text-ink text-sm">
+                <Truck className="w-4 h-4 text-brand" />
+                物流信息
+              </div>
+              <div className="text-sm text-ink">
+                承运商：<strong>{shipmentQuery.data.carrier}</strong>
+              </div>
+              <div className="text-xs text-ink-secondary">
+                运单号：<span className="font-mono text-ink">{shipmentQuery.data.trackingNo}</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {shipmentQuery.data && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-1">
-          <div className="flex items-center gap-2 font-semibold text-slate-900 text-sm">
-            <Truck className="w-4 h-4 text-sky-600" />
-            物流信息
-          </div>
-          <div className="text-sm text-slate-700 pl-6">
-            承运商：<strong>{shipmentQuery.data.carrier}</strong> · 运单号：
-            <span className="font-mono ml-1">{shipmentQuery.data.trackingNo}</span>
-          </div>
-        </div>
-      )}
-
-      <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-        <div className="font-semibold text-slate-900 text-sm">商品明细</div>
-        <div className="divide-y divide-slate-100">
+      {/* Items & Inline Reviews */}
+      <section className="rounded-3xl border border-border-warm bg-surface p-6 shadow-card space-y-4">
+        <div className="font-bold text-ink text-base">商品明细</div>
+        <div className="divide-y divide-border-subtle">
           {order.items.map((item) => {
             const rf = reviewForms[item.orderItemId] ?? { rating: 5, content: '' }
             return (
-              <div key={item.skuId} className="py-3 space-y-2">
-                <div className="flex items-center justify-between text-sm">
-                  <div>
-                    <div className="font-medium text-slate-900">{item.productName}</div>
-                    <div className="text-xs text-slate-500">
-                      {item.skuName} · 单价 {formatFen(item.unitPrice, order.currency)} × {item.quantity}
+              <div key={item.skuId} className="py-4 first:pt-0 space-y-3">
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ProductVisual
+                      productId={item.skuId}
+                      name={item.productName}
+                      size="sm"
+                      className="w-12 h-12 rounded-xl shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink truncate">{item.productName}</div>
+                      <div className="text-xs text-ink-secondary mt-0.5 tabular-nums">
+                        {item.skuName} · 单价 {formatFen(item.unitPrice, order.currency)} × {item.quantity}
+                      </div>
                     </div>
                   </div>
-                  <div className="font-semibold text-slate-900">{formatFen(item.lineAmount, order.currency)}</div>
+                  <div className="font-bold text-ink tabular-nums shrink-0">
+                    {formatFen(item.lineAmount, order.currency)}
+                  </div>
                 </div>
 
                 {order.status === 'COMPLETED' && (
-                  <div className="rounded-lg bg-slate-50 p-3 space-y-2">
+                  <div className="rounded-2xl bg-surface-muted/65 border border-border-subtle p-3.5">
                     {rf.submitted ? (
-                      <div className="text-xs text-emerald-700 font-medium">✓ 该商品明细已提交评价</div>
+                      <div className="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold">
+                        <CheckCircle2 className="w-4 h-4" />
+                        该商品明细已提交评价
+                      </div>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-600">
-                          <Star className="w-3.5 h-3.5 text-amber-500" />
-                          评分
-                        </span>
-                        <select
-                          value={rf.rating}
-                          onChange={(e) =>
-                            setReviewForms((prev) => ({
-                              ...prev,
-                              [item.orderItemId]: { ...rf, rating: Number(e.target.value) },
-                            }))
-                          }
-                          className="rounded border border-slate-200 bg-white px-2 py-1 text-xs"
-                        >
-                          {[5, 4, 3, 2, 1].map((n) => (
-                            <option key={n} value={n}>
-                              {n} 星
-                            </option>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="flex items-center gap-0.5" role="group" aria-label="评分">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              onClick={() =>
+                                setReviewForms((prev) => ({
+                                  ...prev,
+                                  [item.orderItemId]: { ...rf, rating: star },
+                                }))
+                              }
+                              className="p-0.5 cursor-pointer"
+                              title={`${star} 星`}
+                            >
+                              <Star
+                                className={`w-4 h-4 ${
+                                  star <= rf.rating
+                                    ? 'fill-amber-400 text-amber-400'
+                                    : 'text-stone-300'
+                                }`}
+                              />
+                            </button>
                           ))}
-                        </select>
+                        </div>
                         <input
                           value={rf.content}
                           onChange={(e) =>
@@ -284,7 +344,7 @@ export function OrderDetailPage() {
                             }))
                           }
                           placeholder="写下您对商品的使用评价..."
-                          className="flex-1 min-w-44 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs"
+                          className="flex-1 min-w-44 rounded-full border border-border-warm bg-surface px-3.5 py-1.5 text-xs focus:outline-none focus:border-brand"
                         />
                         <button
                           type="button"
@@ -296,7 +356,7 @@ export function OrderDetailPage() {
                               content: rf.content.trim() || '好评！',
                             })
                           }
-                          className="rounded bg-indigo-600 hover:bg-indigo-500 px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+                          className="rounded-full bg-brand hover:bg-brand-hover px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
                         >
                           发表评价
                         </button>
@@ -309,17 +369,25 @@ export function OrderDetailPage() {
           })}
         </div>
 
-        <div className="border-t border-slate-100 pt-3 space-y-1 text-sm text-right">
-          <div className="text-slate-500">商品总额：{formatFen(order.totalAmount, order.currency)}</div>
+        <div className="border-t border-border-subtle pt-4 space-y-1.5 text-sm text-right tabular-nums">
+          <div className="text-ink-secondary">
+            商品总额：{formatFen(order.totalAmount, order.currency)}
+          </div>
           {order.discountAmount > 0 && (
-            <div className="text-emerald-600">优惠抵扣：-{formatFen(order.discountAmount, order.currency)}</div>
+            <div className="text-emerald-600 font-medium">
+              优惠抵扣：-{formatFen(order.discountAmount, order.currency)}
+            </div>
           )}
-          <div className="text-lg font-bold text-sky-700">实付金额：{formatFen(order.payAmount, order.currency)}</div>
+          <div className="text-xl font-bold text-brand pt-1">
+            实付金额：{formatFen(order.payAmount, order.currency)}
+          </div>
           {order.refundedAmount > 0 && (
-            <div className="text-purple-700">已退金额：{formatFen(order.refundedAmount, order.currency)}</div>
+            <div className="text-purple-700 font-medium">
+              已退金额：{formatFen(order.refundedAmount, order.currency)}
+            </div>
           )}
         </div>
-      </div>
+      </section>
     </div>
   )
 }

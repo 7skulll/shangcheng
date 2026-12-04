@@ -167,13 +167,12 @@ export interface DemoPaymentActionResponse {
 }
 
 export interface ShipmentResponse {
-  shipmentNo?: string
   orderNo: string
   carrier: string
   trackingNo: string
-  status: string
+  orderStatus: OrderStatus
   shippedAt: string | null
-  deliveredAt?: string | null
+  receivedAt: string | null
 }
 
 export interface ReturnShipmentView {
@@ -182,10 +181,12 @@ export interface ReturnShipmentView {
   submittedAt: string
 }
 
+export type AftersaleType = 'REFUND_ONLY' | 'RETURN_AND_REFUND'
+
 export interface AftersaleResponse {
   aftersaleNo: string
   orderNo: string
-  type: 'REFUND_ONLY' | 'RETURN_REFUND'
+  type: AftersaleType
   status: 'REQUESTED' | 'RETURN_PENDING' | 'REFUND_PENDING' | 'REFUNDED' | 'REJECTED'
   reason: string
   refundAmount: number

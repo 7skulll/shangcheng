@@ -1,15 +1,17 @@
-import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Ticket } from 'lucide-react'
+import { Clock, RefreshCw, Sparkles, Ticket, Wallet } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { couponApi } from '../../shared/api/endpoints'
 import { StatusBadge } from '../../shared/components/StatusBadge'
+import { EmptyState } from '../../shared/components/ui/EmptyState'
+import { ListCardSkeleton } from '../../shared/components/ui/Skeleton'
 import { useAuthStore } from '../../shared/store/authStore'
+import { toast } from '../../shared/store/toastStore'
 import { formatDateTime, formatFen } from '../../shared/utils/format'
 
 export function CouponsPage() {
   const session = useAuthStore((s) => s.session)
   const queryClient = useQueryClient()
-  const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const campaignsQuery = useQuery({
     queryKey: ['coupons', 'campaigns'],
@@ -27,22 +29,25 @@ export function CouponsPage() {
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['coupons', 'campaigns'] })
       queryClient.invalidateQueries({ queryKey: ['coupons', 'my'] })
-      setNotice({
-        type: 'ok',
-        text: `领券成功（券号 #${res.couponId}，满 ${formatFen(res.minSpendFen)} 减 ${formatFen(res.discountFen)}）`,
-      })
+      toast.success(
+        `领券成功！满 ${formatFen(res.minSpendFen)} 减 ${formatFen(res.discountFen)}（券 #${res.couponId}）`,
+        { actionLabel: '去逛商品使用 →', actionTo: '/shop' },
+      )
     },
     onError: (err) => {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : '领券失败' })
+      toast.error(err instanceof Error ? err.message : '领券失败')
     },
   })
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
+    <div className="space-y-9">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">领券中心</h1>
-          <p className="text-sm text-slate-500 mt-1">领取满减优惠券，下单结算时自动匹配可用券</p>
+          <h1 className="text-2xl font-bold text-ink">领券中心</h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            领取限时满减优惠券，下单结算时自动筛选可用面额一键抵扣
+          </p>
         </div>
         <button
           type="button"
@@ -50,106 +55,164 @@ export function CouponsPage() {
             campaignsQuery.refetch()
             if (session) myCouponsQuery.refetch()
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-border-warm bg-surface px-4 py-2 text-sm font-medium text-ink-secondary hover:text-ink cursor-pointer"
         >
-          <RefreshCw className="w-4 h-4" />
-          刷新
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${campaignsQuery.isFetching || myCouponsQuery.isFetching ? 'animate-spin' : ''}`}
+          />
+          刷新活动
         </button>
       </div>
 
-      {notice && (
-        <div
-          className={`rounded-lg border px-4 py-3 text-sm ${
-            notice.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-700'
-          }`}
-        >
-          {notice.text}
-        </div>
-      )}
-
       {/* Active Campaigns */}
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">可领取活动</h2>
-        {(campaignsQuery.data ?? []).length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            暂无进行中的满减活动。管理员可在「管理台 → 优惠券活动」创建活动。
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {campaignsQuery.data?.map((c) => (
-              <div
-                key={c.campaignId}
-                className="rounded-xl border border-amber-200 bg-gradient-to-br from-amber-50 to-white p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-amber-800 font-semibold">
-                      <Ticket className="w-4 h-4" />
-                      {c.name}
-                    </div>
-                    <div className="text-2xl font-bold text-rose-600 mt-2">
-                      减 {formatFen(c.discountFen)}
-                    </div>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      满 {formatFen(c.minSpendFen)} 可用 · 剩余 {c.remainingCount}/{c.totalCount} 张
-                    </div>
-                  </div>
-                </div>
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-4 h-4 text-brand" />
+          <h2 className="text-lg font-bold text-ink">可领取满减活动</h2>
+        </div>
 
-                <div className="space-y-2 border-t border-amber-100 pt-3">
-                  <div className="text-xs text-slate-500">
-                    有效期至：{formatDateTime(c.validUntil)}
+        {campaignsQuery.isLoading ? (
+          <ListCardSkeleton rows={2} />
+        ) : (campaignsQuery.data ?? []).length === 0 ? (
+          <EmptyState
+            icon={<Ticket className="w-6 h-6" />}
+            title="暂无进行中的满减活动"
+            description="可切换管理员身份在「运营管理台 → 优惠券活动」中创建新的满减券活动。"
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {campaignsQuery.data?.map((c) => {
+              const remainRatio = c.totalCount > 0 ? Math.min(100, Math.round((c.remainingCount / c.totalCount) * 100)) : 0
+              const soldOut = c.remainingCount <= 0
+
+              return (
+                <div
+                  key={c.campaignId}
+                  className="coupon-card rounded-2xl border border-brand-border bg-surface shadow-card hover:shadow-card-hover transition overflow-hidden flex flex-col sm:flex-row"
+                >
+                  {/* Left Ticket Face Value */}
+                  <div className="sm:w-40 shrink-0 bg-gradient-to-br from-[#D95D24] to-[#B43D12] text-white p-5 flex flex-col items-center justify-center text-center relative">
+                    <div className="text-[11px] uppercase tracking-widest text-amber-100/90 font-medium">
+                      满减优惠券
+                    </div>
+                    <div className="text-3xl font-extrabold tabular-nums mt-1 leading-none">
+                      {formatFen(c.discountFen)}
+                    </div>
+                    <div className="mt-2 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium">
+                      满 {formatFen(c.minSpendFen)} 可用
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!session || c.remainingCount <= 0 || claimMutation.isPending}
-                    onClick={() => claimMutation.mutate(c.campaignId)}
-                    className="w-full rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 py-2 text-xs font-semibold text-white cursor-pointer"
-                  >
-                    {!session ? '请先切换买家身份' : c.remainingCount <= 0 ? '已领完' : '立即领取'}
-                  </button>
+
+                  {/* Right Details */}
+                  <div className="flex-1 p-5 sm:border-l sm:border-dashed sm:border-brand-border flex flex-col justify-between gap-3">
+                    <div>
+                      <div className="font-bold text-ink text-base">{c.name}</div>
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
+                          <span>剩余可领</span>
+                          <span className="font-semibold text-brand-strong">
+                            {c.remainingCount} / {c.totalCount} 张
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-surface-muted overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-brand transition-all"
+                            style={{ width: `${remainRatio}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted tabular-nums">
+                        <Clock className="w-3 h-3" />
+                        有效至 {formatDateTime(c.validUntil)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!session || soldOut || claimMutation.isPending}
+                        onClick={() => claimMutation.mutate(c.campaignId)}
+                        className="rounded-full bg-brand hover:bg-brand-hover disabled:opacity-40 px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        {!session ? '请先登录买家' : soldOut ? '已领完' : '立即领取'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>
 
-      {/* My Coupons */}
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">我的优惠券</h2>
+      {/* My Coupon Wallet */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Wallet className="w-4 h-4 text-brand" />
+          <h2 className="text-lg font-bold text-ink">我的卡包</h2>
+          {session && myCouponsQuery.data && (
+            <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-xs font-semibold text-ink-secondary tabular-nums">
+              {myCouponsQuery.data.length} 张
+            </span>
+          )}
+        </div>
+
         {!session ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-            请先点击顶部「切换买家 (buyer_demo)」查看已领取的优惠券。
+          <div className="rounded-2xl border border-border-warm bg-surface p-6 text-sm text-ink-secondary shadow-card">
+            请先点击顶部「买家 (buyer_demo)」登录后查看已领取的优惠券。
           </div>
+        ) : myCouponsQuery.isLoading ? (
+          <ListCardSkeleton rows={2} />
         ) : (myCouponsQuery.data ?? []).length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-            您还没有领取任何优惠券。
-          </div>
+          <EmptyState
+            icon={<Wallet className="w-6 h-6" />}
+            title="卡包里还没有优惠券"
+            description="在上方挑选心仪的满减活动一键领取，下单时即可抵扣现金。"
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {myCouponsQuery.data?.map((uc) => (
-              <div
-                key={uc.couponId}
-                className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xl font-bold text-slate-900">减 {formatFen(uc.discountFen)}</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      满 {formatFen(uc.minSpendFen)} 可用 · 券 #{uc.couponId}
+            {myCouponsQuery.data?.map((uc) => {
+              const usable = uc.status === 'UNUSED' || uc.status === 'AVAILABLE'
+              return (
+                <div
+                  key={uc.couponId}
+                  className={`rounded-2xl border bg-surface p-5 shadow-card flex flex-col justify-between gap-3 ${
+                    usable ? 'border-brand-border/80' : 'border-border-warm opacity-75'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div
+                        className={`text-2xl font-bold tabular-nums ${
+                          usable ? 'text-brand' : 'text-ink-muted'
+                        }`}
+                      >
+                        减 {formatFen(uc.discountFen)}
+                      </div>
+                      <div className="text-xs text-ink-secondary mt-1">
+                        满 {formatFen(uc.minSpendFen)} 可用 · 券 #{uc.couponId}
+                      </div>
                     </div>
+                    <StatusBadge status={uc.status} />
                   </div>
-                  <StatusBadge status={uc.status} />
+
+                  <div className="text-xs text-ink-muted space-y-1 border-t border-dashed border-border-warm pt-3">
+                    <div className="tabular-nums">有效期至：{formatDateTime(uc.validUntil)}</div>
+                    {uc.lockedOrderNo && (
+                      <div>
+                        关联订单：
+                        <Link
+                          to={`/shop/orders/${uc.lockedOrderNo}`}
+                          className="font-mono text-brand hover:underline"
+                        >
+                          {uc.lockedOrderNo}
+                        </Link>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="text-xs text-slate-400 space-y-0.5 border-t border-slate-100 pt-2">
-                  <div>有效期至：{formatDateTime(uc.validUntil)}</div>
-                  {uc.lockedOrderNo && <div>关联订单：{uc.lockedOrderNo}</div>}
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </section>

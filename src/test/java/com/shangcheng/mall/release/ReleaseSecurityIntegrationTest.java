@@ -18,6 +18,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.shangcheng.mall.catalog.web.CatalogDtos;
 import com.shangcheng.mall.payment.channel.TestPaymentChannel;
+import com.shangcheng.mall.reconciliation.bill.TestPaymentChannelBillReader;
 import com.shangcheng.mall.user.dev.DevAuthController;
 import com.shangcheng.mall.user.dev.DevAuthTokenService;
 import org.junit.jupiter.api.Test;
@@ -96,6 +97,14 @@ class ReleaseSecurityIntegrationTest {
         mvc.perform(get("/api/v1/dev/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token(admin))))
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/dev/orders/ANY/mock-pay"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/dev/payments/ANY/cashier"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/dev/payments/ANY/confirm"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/dev/payments/ANY/fail"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/dev/payments/refunds/ANY"))
                 .andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/dev/inventory/1/init")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -269,6 +278,7 @@ class ReleaseSecurityIntegrationTest {
                 .isInstanceOf(com.shangcheng.mall.security.web.JwtAuthContext.class);
         assertThat(context.containsBean("verificationKeyRing")).isTrue();
         assertThat(context.getBeansOfType(TestPaymentChannel.class)).isEmpty();
+        assertThat(context.getBeansOfType(TestPaymentChannelBillReader.class)).isEmpty();
         assertThat(context.getEnvironment().getProperty("server.forward-headers-strategy")).isEqualTo("none");
     }
 

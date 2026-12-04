@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, MapPin, Plus, Trash2 } from 'lucide-react'
 import { addressApi } from '../../shared/api/endpoints'
 import { BuyerAuthRequired } from '../../shared/components/BuyerAuthRequired'
+import { EmptyState } from '../../shared/components/ui/EmptyState'
+import { ListCardSkeleton } from '../../shared/components/ui/Skeleton'
 import { useAuthStore } from '../../shared/store/authStore'
+import { toast } from '../../shared/store/toastStore'
 
 export function AddressBookPage() {
   const session = useAuthStore((s) => s.session)
@@ -41,18 +44,31 @@ export function AddressBookPage() {
       setReceiverPhone('')
       setDetail('')
       setError(null)
+      toast.success('收货地址已保存')
     },
-    onError: (err) => setError(err instanceof Error ? err.message : '保存地址失败'),
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : '保存地址失败'
+      setError(msg)
+      toast.error(msg)
+    },
   })
 
   const setDefaultMutation = useMutation({
     mutationFn: (id: number) => addressApi.setDefault(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['addresses'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['addresses'] })
+      toast.success('已更新默认收货地址')
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : '设置失败'),
   })
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => addressApi.remove(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['addresses'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['addresses'] })
+      toast.info('已删除收货地址')
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : '删除失败'),
   })
 
   if (!session) {
@@ -68,46 +84,67 @@ export function AddressBookPage() {
     createMutation.mutate()
   }
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <div className="lg:col-span-2 space-y-4">
-        <h1 className="text-2xl font-bold text-slate-900">收货地址簿</h1>
+  const inputClass =
+    'w-full rounded-xl border border-border-warm bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15'
 
-        {(addressesQuery.data ?? []).length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            暂无收货地址，请在右侧表单新增一条演示地址。
-          </div>
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+      {/* Address Cards */}
+      <div className="lg:col-span-7 space-y-5">
+        <div>
+          <h1 className="text-2xl font-bold text-ink">收货地址簿</h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            管理常用收货地址，下单时将自动选中默认地址并保存快照
+          </p>
+        </div>
+
+        {addressesQuery.isLoading ? (
+          <ListCardSkeleton rows={2} />
+        ) : (addressesQuery.data ?? []).length === 0 ? (
+          <EmptyState
+            icon={<MapPin className="w-6 h-6" />}
+            title="暂无收货地址"
+            description="在右侧填写收件人信息新增一条地址，结算时即可一键选用。"
+          />
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {addressesQuery.data?.map((addr) => (
               <div
                 key={addr.addressId}
-                className="rounded-xl border border-slate-200 bg-white p-4 flex items-start justify-between gap-4"
+                className={`rounded-3xl border p-5 shadow-card flex flex-col justify-between gap-4 transition ${
+                  addr.isDefault
+                    ? 'border-brand bg-brand-soft/45'
+                    : 'border-border-warm bg-surface hover:border-stone-300'
+                }`}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-sky-600" />
-                    <span className="font-semibold text-slate-900">{addr.receiverName}</span>
-                    <span className="text-sm text-slate-500">{addr.receiverPhone}</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MapPin className="w-4 h-4 text-brand shrink-0" />
+                      <span className="font-bold text-ink truncate">{addr.receiverName}</span>
+                    </div>
                     {addr.isDefault && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium px-2 py-0.5">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-brand text-white text-[11px] font-semibold px-2.5 py-0.5 shrink-0">
                         <CheckCircle2 className="w-3 h-3" />
                         默认
                       </span>
                     )}
                   </div>
-                  <div className="text-sm text-slate-600 pl-6">
+                  <div className="text-xs font-medium text-ink-secondary tabular-nums pl-6">
+                    {addr.receiverPhone}
+                  </div>
+                  <div className="text-xs text-ink-secondary leading-relaxed pl-6">
                     {addr.province} {addr.city} {addr.district} {addr.detail}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-subtle">
                   {!addr.isDefault && (
                     <button
                       type="button"
                       disabled={setDefaultMutation.isPending}
                       onClick={() => setDefaultMutation.mutate(addr.addressId)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      className="rounded-full border border-border-warm bg-surface hover:bg-surface-muted px-3 py-1 text-xs font-medium text-ink cursor-pointer"
                     >
                       设为默认
                     </button>
@@ -116,7 +153,7 @@ export function AddressBookPage() {
                     type="button"
                     disabled={deleteMutation.isPending}
                     onClick={() => deleteMutation.mutate(addr.addressId)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    className="p-1.5 rounded-lg text-ink-muted hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                     title="删除地址"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -128,74 +165,72 @@ export function AddressBookPage() {
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 h-fit">
-        <div className="flex items-center gap-2 font-semibold text-slate-900">
-          <Plus className="w-4 h-4 text-sky-600" />
+      {/* Add Address Form */}
+      <form
+        onSubmit={handleSubmit}
+        className="lg:col-span-5 lg:sticky lg:top-24 rounded-3xl border border-border-warm bg-surface p-6 shadow-card space-y-4"
+      >
+        <div className="flex items-center gap-2 font-bold text-ink text-base">
+          <div className="w-7 h-7 rounded-xl bg-brand-soft text-brand flex items-center justify-center">
+            <Plus className="w-4 h-4" />
+          </div>
           新增收货地址
         </div>
 
-        {error && <div className="rounded-lg bg-rose-50 text-rose-700 text-xs p-2.5">{error}</div>}
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs p-3">
+            {error}
+          </div>
+        )}
 
-        <div className="space-y-3 text-sm">
+        <div className="space-y-3.5 text-sm">
           <div>
-            <label className="block text-xs text-slate-500 mb-1">收件人</label>
+            <label className="block text-xs font-medium text-ink-secondary mb-1.5">收件人</label>
             <input
               value={receiverName}
               onChange={(e) => setReceiverName(e.target.value)}
-              placeholder="例如：张三"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2"
+              placeholder="例如：林知夏"
+              className={inputClass}
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">手机号</label>
+            <label className="block text-xs font-medium text-ink-secondary mb-1.5">手机号</label>
             <input
               value={receiverPhone}
               onChange={(e) => setReceiverPhone(e.target.value)}
               placeholder="13800138000"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2"
+              className={inputClass}
             />
           </div>
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block text-xs text-slate-500 mb-1">省</label>
-              <input
-                value={province}
-                onChange={(e) => setProvince(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2"
-              />
+              <label className="block text-xs font-medium text-ink-secondary mb-1.5">省</label>
+              <input value={province} onChange={(e) => setProvince(e.target.value)} className={inputClass} />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">市</label>
-              <input
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2"
-              />
+              <label className="block text-xs font-medium text-ink-secondary mb-1.5">市</label>
+              <input value={city} onChange={(e) => setCity(e.target.value)} className={inputClass} />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 mb-1">区</label>
-              <input
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-2.5 py-2"
-              />
+              <label className="block text-xs font-medium text-ink-secondary mb-1.5">区</label>
+              <input value={district} onChange={(e) => setDistrict(e.target.value)} className={inputClass} />
             </div>
           </div>
           <div>
-            <label className="block text-xs text-slate-500 mb-1">详细地址</label>
+            <label className="block text-xs font-medium text-ink-secondary mb-1.5">详细地址</label>
             <input
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
               placeholder="文三路 100 号 A 座"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2"
+              className={inputClass}
             />
           </div>
-          <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+          <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={isDefault}
               onChange={(e) => setIsDefault(e.target.checked)}
-              className="accent-sky-600"
+              className="accent-brand w-4 h-4 rounded"
             />
             设为默认收货地址
           </label>
@@ -204,9 +239,9 @@ export function AddressBookPage() {
         <button
           type="submit"
           disabled={createMutation.isPending}
-          className="w-full rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 py-2 text-sm font-semibold text-white cursor-pointer"
+          className="w-full rounded-full bg-brand hover:bg-brand-hover disabled:opacity-50 py-3 text-sm font-semibold text-white shadow-xs cursor-pointer"
         >
-          {createMutation.isPending ? '保存中...' : '保存地址'}
+          {createMutation.isPending ? '保存中...' : '保存收货地址'}
         </button>
       </form>
     </div>

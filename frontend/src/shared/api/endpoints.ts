@@ -2,6 +2,7 @@ import { apiRequest } from './http'
 import type {
   AddressItem,
   AftersaleResponse,
+  AftersaleType,
   AuditPageResponse,
   AuthMeResponse,
   AuthTokenResponse,
@@ -160,7 +161,7 @@ export const orderApi = {
   getDetail: (orderNo: string) => apiRequest<OrderDetail>(`/api/v1/orders/${orderNo}`),
   getShipment: (orderNo: string) => apiRequest<ShipmentResponse>(`/api/v1/orders/${orderNo}/shipment`),
   confirmReceipt: (orderNo: string) =>
-    apiRequest<OrderDetail>(`/api/v1/orders/${orderNo}/confirm-receipt`, { method: 'POST' }),
+    apiRequest<ShipmentResponse>(`/api/v1/orders/${orderNo}/confirm-receipt`, { method: 'POST' }),
   shipOrder: (orderNo: string, carrier: string, trackingNo: string) =>
     apiRequest<ShipmentResponse>(`/api/v1/admin/orders/${orderNo}/ship`, {
       method: 'POST',
@@ -192,7 +193,7 @@ export const paymentApi = {
 }
 
 export const aftersaleApi = {
-  apply: (payload: { orderNo: string; type: 'REFUND_ONLY' | 'RETURN_REFUND'; reason: string }) =>
+  apply: (payload: { orderNo: string; type: AftersaleType; reason: string }) =>
     apiRequest<AftersaleResponse>('/api/v1/aftersales', { method: 'POST', body: payload }),
   listMy: () => apiRequest<AftersaleResponse[]>('/api/v1/aftersales'),
   getDetail: (aftersaleNo: string) => apiRequest<AftersaleResponse>(`/api/v1/aftersales/${aftersaleNo}`),
