@@ -15,8 +15,10 @@ import com.shangcheng.mall.coupon.api.LockedCouponDiscount;
 import com.shangcheng.mall.inventory.api.InventoryApplicationService;
 import com.shangcheng.mall.inventory.api.SkuQuantity;
 import com.shangcheng.mall.order.domain.OrderStatus;
+import com.shangcheng.mall.order.domain.TradeException;
 import com.shangcheng.mall.order.domain.TradeOrderEntity;
 import com.shangcheng.mall.order.domain.TradeOrderItemEntity;
+import com.shangcheng.mall.order.mapper.OrderCartConsumptionMapper;
 import com.shangcheng.mall.order.mapper.TradeOrderItemMapper;
 import com.shangcheng.mall.order.mapper.TradeOrderMapper;
 import com.shangcheng.mall.order.port.CartCheckoutItem;
@@ -24,6 +26,7 @@ import com.shangcheng.mall.order.port.OrderAddressSnapshot;
 import com.shangcheng.mall.order.port.OrderExpiryOutboxCommand;
 import com.shangcheng.mall.order.port.OrderOutboxPort;
 import com.shangcheng.mall.order.port.SkuCheckoutSnapshot;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,17 +38,20 @@ public class OrderTxService {
 
     private final TradeOrderMapper orderMapper;
     private final TradeOrderItemMapper orderItemMapper;
+    private final OrderCartConsumptionMapper cartConsumptionMapper;
     private final InventoryApplicationService inventoryService;
     private final CouponTradeService couponTradeService;
     private final OrderOutboxPort outboxPort;
 
     public OrderTxService(TradeOrderMapper orderMapper,
                           TradeOrderItemMapper orderItemMapper,
+                          OrderCartConsumptionMapper cartConsumptionMapper,
                           InventoryApplicationService inventoryService,
                           CouponTradeService couponTradeService,
                           OrderOutboxPort outboxPort) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
+        this.cartConsumptionMapper = cartConsumptionMapper;
         this.inventoryService = inventoryService;
         this.couponTradeService = couponTradeService;
         this.outboxPort = outboxPort;
@@ -72,6 +78,12 @@ public class OrderTxService {
         List<SkuQuantity> skuQuantities = new ArrayList<>(sortedItems.size());
 
         for (CartCheckoutItem item : sortedItems) {
+            try {
+                cartConsumptionMapper.insert(userId, item.skuId(), item.cartVersion());
+            } catch (DuplicateKeyException ex) {
+                throw TradeException.conflict("CART_MISMATCH",
+                        "Cart item version was already checked out for skuId=" + item.skuId());
+            }
             SkuCheckoutSnapshot snapshot = snapshots.get(item.skuId());
             long lineAmount = Math.multiplyExact(snapshot.unitPriceFen(), (long) item.quantity());
             totalAmount = Math.addExact(totalAmount, lineAmount);
