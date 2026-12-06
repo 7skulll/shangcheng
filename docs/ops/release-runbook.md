@@ -40,7 +40,7 @@ SPRING_PROFILES_ACTIVE=release java -jar mall.jar
 `ReleaseSafetyGuard` 在 Tomcat 开始监听前检查三件事，任一不满足即终止启动：
 
 1. 业务映射表中不存在 `/api/v1/dev` 开头的接口；
-2. 不存在 `*.dev.*` 包下或 `Dev*Controller` / `MockPaymentService` / `TestPaymentChannel` 类型的 Bean；
+2. 不存在 `*.dev.*` 包下或 `Dev*Controller` / `MockPaymentService` / `TestPaymentChannel` / `TestPaymentChannelBillReader` 类型的 Bean；
 3. `AuthContext` 只有 JWT 实现，且密钥环与校验器已装配。
 
 失败示例：
@@ -176,9 +176,9 @@ scripts/ops/restore-drill.sh target/ops/backups/mall-<时间戳>.sql.gz
 
 | 缺口 | 影响 | 归属 |
 | --- | --- | --- |
-| 支付渠道尚未接入，`MockPaymentService` 在 release 已不装配 | 无法完成渠道支付、回调和退款沙箱验收 | SC-015 |
-| 对账批次与差异处置已落地，渠道账单读取未接入 | 可导入样例账单，真实账单读取和复验待完成 | SC-015 / SC-016 |
-| 通知渠道仍是 `MockNotificationChannel`（`MOCK_SMS`） | `notification_log` 会记录"已送达"，实际未发短信；上线前必须确认业务可接受或替换为真实渠道 | SC-015 / SC-018 |
+| 真实支付渠道尚未接入（`TEST_PAY` 与 `MockPaymentService` 仅用于 `dev`/`test`，在 `release` 已不装配并被启动拦截） | 演示版全链路已闭环；真实资金上线前须接入真实 `PaymentChannelPort` 并在真实沙箱复验 | 生产上线前置 |
+| 真实渠道账单读取尚未接入（`TestPaymentChannelBillReader` 仅用于 `dev`/`test`） | 演示对账与样例导入已闭环；生产上线前须接入真实 `ChannelBillReaderPort` 并复验 | 生产上线前置 |
+| 通知渠道仍是 `MockNotificationChannel`（`MOCK_SMS`） | `notification_log` 会记录"已送达"，实际未发短信；上线前必须确认业务可接受或替换为真实渠道 | 生产上线前置 |
 | 审计记录无归档与清理任务 | 表持续增长 | 后续运维任务 |
 | 身份绑定按请求查库，无本地缓存 | 每请求一次身份查询，高并发下需评估 | 后续优化 |
 | 环境变量只支持单验签密钥 | 多密钥轮换需挂载配置文件 | 按需 |

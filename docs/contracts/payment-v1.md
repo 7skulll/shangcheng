@@ -38,7 +38,7 @@
 
 ## 5. V10 对账与账单读入约定（SC-016）
 
-- **账单读入端口**：`com.shangcheng.mall.reconciliation.bill.ChannelBillReaderPort`（`channelCode`、`fetchBill(merchantId, billDate, currency)`），由 SC-015 实现并注册到 `ChannelBillReaderRegistry`，严禁在数据库事务内调用。
+- **账单读入端口**：`com.shangcheng.mall.reconciliation.bill.ChannelBillReaderPort`（`channelCode`、`fetchBill(merchantId, billDate, currency)`），由渠道适配层实现并注册到 `ChannelBillReaderRegistry`，严禁在数据库事务内调用。演示环境已由 `TestPaymentChannelBillReader`（仅 `dev`/`test` 生效，并纳入 `ReleaseSafetyGuard` 启动拦截）实现。
 - **管理端接口**（均需 `ADMIN` 角色）：`/api/v1/admin/reconciliation/batches/import`、`/batches/fetch`、`/batches`、`/discrepancies`、`/discrepancies/{discrepancyNo}` 与 `/discrepancies/{discrepancyNo}/resolve`。
 - **V10 表约束**：`reconciliation_batch` 以 `(channel, merchant_id, bill_date, currency)` 保证批次唯一；`reconciliation_discrepancy` 以 `(batch_id, dedup_key)` 保证重导无重复差异；`reconciliation_discrepancy_action` 记录所有处置及被拦截的非法自动补偿审计。
 - **补偿边界**：仅精确同金额的 `STATUS_LAG` 允许执行 `COMPENSATE_PAYMENT` / `COMPENSATE_REFUND`，并统一收口至 `PaymentTxService`；其余歧义差异拒绝自动动账并进入人工处置。

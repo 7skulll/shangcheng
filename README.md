@@ -1,6 +1,6 @@
-# 商城后端
+# 商城全栈应用（后端 + 前端）
 
-单模块 Spring Boot 应用，根包为 `com.shangcheng.mall`。工程基线使用 Java 21、Maven Wrapper 3.3.4（Maven 3.9.11）、Spring Boot 3.5.16、MyBatis-Plus 3.5.18 和 RocketMQ Java 客户端 5.2.2。开发中间件为 MySQL 8.4.8、Redis 7.4.7 和 RocketMQ 5.3.4。
+后端为单模块 Spring Boot 应用，根包为 `com.shangcheng.mall`，工程基线使用 Java 21、Maven Wrapper 3.3.4（Maven 3.9.11）、Spring Boot 3.5.16、MyBatis-Plus 3.5.18、Flyway（`V1`–`V13`）、Redisson 3.43.0 与 RocketMQ Java 客户端 5.2.2。前端位于 `frontend/`，基于 React 19、TypeScript、Vite 6、Tailwind CSS 4、React Router 7、TanStack Query 与 Zustand，覆盖买家商城（`/shop`）与运营管理台（`/admin`）。开发中间件为 MySQL 8.4.8、Redis 7.4.7 和 RocketMQ 5.3.4。
 
 ## 本地启动
 
@@ -107,7 +107,7 @@ MALL_ROCKETMQ_PROBE=true ./mvnw -B clean verify
 
 升级测试需要额外设置 `MALL_UPGRADE_DB_URL`，并指向隔离的 `mall_sc005_upgrade_test`。该用例会清空此测试库，再验证 V3 到 V5 的迁移。
 
-SC-008 和 SC-010 的升级回归分别通过 `MALL_SC008_UPGRADE_DB_URL` 和 `MALL_SC010_UPGRADE_DB_URL` 显式启动。仅使用专用测试库 `mall_sc008_upgrade_test` 和 `mall_sc010_upgrade_test`。
+SC-008、SC-010、SC-011、SC-014、SC-016、SC-019 的各阶段存量升级回归分别通过对应的 `MALL_*_UPGRADE_DB_URL` 环境变量显式启动（仅使用专用隔离测试库，切勿指向开发主库 `mall`）。前端构建与类型校验可执行 `cd frontend && pnpm run build`。
 
 ## RocketMQ 收发探针
 

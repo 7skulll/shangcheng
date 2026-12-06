@@ -6,7 +6,7 @@
 
 | 事件类型 | 触发事务 | 核心载荷字段 |
 | --- | --- | --- |
-| `OrderPaid` | `MockPaymentService` 支付确认同事务 | `eventId`、`orderNo`、`userId`、`payAmount`、`paidAt`、`occurredAt` |
+| `OrderPaid` | `PaymentTxService` / `MockPaymentService` 支付确认同事务 | `eventId`、`orderNo`、`userId`、`payAmount`、`paidAt`、`occurredAt` |
 | `OrderCompleted` | `OrderFulfillmentService` 确认收货同事务 | `eventId`、`orderNo`、`userId`、`payAmount`、`completedAt`、`occurredAt` |
 | `OrderRefunded` | `OrderAftersaleTradeService` 退款成功同事务 | `eventId`、`orderNo`、`aftersaleNo`、`userId`、`refundAmount`、`refundedAt`、`occurredAt` |
 
