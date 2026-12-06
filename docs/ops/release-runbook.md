@@ -12,7 +12,7 @@ SPRING_PROFILES_ACTIVE=release java -jar mall.jar
 
 | 项目 | dev | release |
 | --- | --- | --- |
-| 认证 | 内存令牌，`POST /api/v1/dev/auth/token` 任意签发 | JWT 验签，`/api/v1/dev/**` 全部不存在 |
+| 认证 | 账号密码会话（`/api/v1/auth/**` + Redis）与开发内存令牌（`/api/v1/dev/auth/token`） | JWT 验签（`mall.auth.mode=jwt`），`/api/v1/auth/**` 与 `/api/v1/dev/**` 均不装配 |
 | 模拟支付 | `POST /api/v1/dev/orders/{orderNo}/mock-pay` | 不装配 `MockPaymentService` |
 | 模拟退款 / 库存初始化 | `/api/v1/dev/aftersales/**`、`/api/v1/dev/inventory/**` | 不装配 |
 | 健康详情 | `show-details: always` | `never` |

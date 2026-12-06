@@ -39,7 +39,7 @@ docker compose --profile app up -d --build app frontend
 curl --fail http://127.0.0.1:8080/actuator/health/readiness
 ```
 
-前端应用同时部署在 `http://127.0.0.1:5173`（Nginx 静态托管并代理 `/api` 到后端容器），包含买家商城（`/shop`）与运营管理台（`/admin`），可通过页面顶部演示身份条一键切换 `buyer_demo` / `admin_demo`。本地开发前端可运行 `cd frontend && pnpm install && pnpm run dev`。
+前端应用同时部署在 `http://127.0.0.1:5173`（Nginx 静态托管并代理 `/api` 到后端容器），包含买家商城（`/shop`）、运营管理台（`/admin`）与注册登录页（`/register`、`/login`）。开发环境下，系统会自动初始化管理员账号（默认用户名为 `admin`，初始化密码可通过 `mall.auth.init-admin-password` 配置），买家可在 `/register` 自由注册登录。本地开发前端可运行 `cd frontend && pnpm install && pnpm run dev`；构建校验可运行 `cd frontend && pnpm run build`。
 
 等待应用启动后，readiness 返回 `UP`，并在开发环境显示 MySQL 和 Redis 的探针结果。应用的 RocketMQ 连接由下方的收发探针验证。
 
@@ -54,9 +54,12 @@ curl --fail http://127.0.0.1:8080/actuator/health/readiness
 
 RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端口，两种网络中的客户端都能收到可访问的路由。若需修改宿主机发布端口，在 `.env` 设置 `MALL_ROCKETMQ_HOST_PORT`，并为宿主机应用及探针设置相应的 `MALL_ROCKETMQ_ENDPOINT`。
 
-## 开发环境交易链路
+## 开发环境认证与交易链路
 
-在 `dev` 环境通过 `POST /api/v1/dev/auth/token` 提供 `username` 和 `role`，分别获取 `ADMIN` 和 `BUYER` 的测试令牌。受保护的接口使用 `Authorization: Bearer <token>`。
+在 `dev` / `test` 环境支持两种认证方式（受保护接口统一使用 `Authorization: Bearer <token>`）：
+
+- **正式账号登录（推荐，前后端一致）**：`POST /api/v1/auth/register` 注册买家账号、`POST /api/v1/auth/login` 登录获取 Redis 会话令牌、`GET /api/v1/auth/me` 查询当前用户、`POST /api/v1/auth/logout` 登出；`dev` 环境启动时会初始化管理员账号。
+- **脚本快捷令牌（兼容自动化测试）**：`POST /api/v1/dev/auth/token` 提供 `username` 和 `role`，分别获取 `ADMIN` 和 `BUYER` 的测试令牌。
 
 | 身份 | 操作 |
 | --- | --- |
@@ -90,7 +93,7 @@ RocketMQ 使用独立的 gRPC Proxy，路由保留客户端请求的地址和端
 
 ## 集成测试
 
-集成测试会写入和清理交易数据。使用独立的开发中间件和测试数据库，先为测试账号创建并授权测试库，再加载 `.env`。
+集成测试会写入和清理交易数据。使用独立的开发中间件和测试数据库，先为测试账号创建并授权测试库，再加载 `.env`。**如果测试与开发容器共用同一个 RocketMQ 实例，运行启用探针的集成测试前请先执行 `docker compose --profile app stop app`**，避免运行中的应用实例与测试消费组竞争消费同一 RocketMQ 队列。
 
 ```sh
 set -a
@@ -127,4 +130,4 @@ docker run --rm --network shangcheng_default \
 
 停止开发环境可运行 `docker compose --profile app down`。命名卷保留 MySQL、Redis 和 RocketMQ 数据。
 
-协作约定见 [AGENTS.md](AGENTS.md)。当前进度和实施顺序见[商城开发总路线](docs/roadmap.md)。
+协作约定见 [AGENTS.md](AGENTS.md)。文档总索引见 [docs/README.md](docs/README.md)，当前进度和实施顺序见[商城开发总路线](docs/roadmap.md)。
